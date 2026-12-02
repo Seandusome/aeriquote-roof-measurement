@@ -28,6 +28,14 @@ install_safe_logging()
 
 app = Flask(__name__, static_folder=".", static_url_path="/static")
 app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+
+@app.before_request
+def roofing_rollback_maintenance():
+    # Mandatory containment build: never serve old estimate UI/API after options exist.
+    if request.path == "/health":
+        return jsonify(status="maintenance", estimate_access="blocked")
+    return Response("AeriQuote is temporarily in read-only recovery maintenance. Saved estimates and roofing alternatives are preserved. Editing and estimate export are unavailable.", status=503, headers={"Cache-Control":"no-store","Retry-After":"300"})
+
 from qa_session_expiry import configure_qa_session_expiry
 configure_qa_session_expiry(app, os.environ)
 
