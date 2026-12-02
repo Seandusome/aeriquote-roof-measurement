@@ -54,7 +54,11 @@ function renderRoofingOptions(){
  let host=el('roofingOptionsEditor');
  if(!host){host=document.createElement('section');host.id='roofingOptionsEditor';host.className='stepcard';el('jobPriceCard').after(host);}
  host.hidden=!roofingOptionsActive();
- if(!roofingOptionsActive())return;
+ if(!roofingOptionsActive()){if(el('roofingCreateBlocker'))el('roofingCreateBlocker').hidden=true;return;}
+ let blocker=el('roofingCreateBlocker');
+ if(!blocker){blocker=document.createElement('div');blocker.id='roofingCreateBlocker';blocker.className='warning';blocker.setAttribute('role','status');blocker.setAttribute('aria-live','polite');el('createEstimateBtn').after(blocker);}
+ blocker.hidden=!(manualRoofQa()&&traceMode);
+ blocker.textContent=blocker.hidden?'':'Finish the roof edit before creating the estimate. Use SAVE SECTION CHANGES (or save the roof section), or CANCEL SECTION above the map. Your prices and customer details are kept.';
  const options=roofingOptionsEnsure(),focusId=document.activeElement?.id;
  if(host._optionsState!==options||host.dataset.count!==String(options.length)){
   host.innerHTML='<h2>Roofing options</h2><p>All options use the same roof measurement.</p>'+options.map((o,i)=>

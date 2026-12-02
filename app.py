@@ -506,7 +506,7 @@ body.landscaping-industry #toolAutoBtn,body.landscaping-industry #garageControls
    <div class="cta"><strong id="rCtaHeading">YOUR ESTIMATE</strong><div id="rCtaText" style="margin-top:5px;color:#f59d0a;font-weight:800"></div><div style="margin-top:9px"><b id="rDealerCompany"></b></div><div id="rDealerName" style="margin-top:2px"></div><div class="dealerContactCompact"><span id="rPhoneWrap">Call or Text: <b id="rPhone"></b></span><span id="rDealerEmailWrap"><span class="contactSep">•</span><span id="rDealerEmail"></span></span><br><span id="rDealerWebsite"></span><span id="rDealerAddressWrap"><span class="contactSep">•</span><span id="rDealerAddress"></span></span></div></div>
  </div></div>
  <div class="reportFoot">Remote aerial measurements are used for estimating. Final property conditions and measurements should be confirmed before work begins.</div>
- <div class="reportActions"><span id="reportOutlineHelp" class="reportEditHelp" style="display:none"></span><label style="font-weight:700">PDF layout <select id="estimatePdfLayout" aria-label="PDF layout"><option value="single">Single page</option><option value="expanded">Expanded - aerial, then details</option>{% if VECTOR_PDF_QA_FLAG == "1" %}<option value="vector">Vector Diagram - QA only</option>{% endif %}</select></label><button id="downloadPdfBtn" class="primary" onclick="downloadEstimatePDF()">DOWNLOAD ESTIMATE PDF</button><button class="secondary" onclick="printEstimate()">PRINT ESTIMATE</button><button class="primary" onclick="startNewProperty()">NEW PROPERTY / NEXT ESTIMATE</button><button id="backToDealerBtn" class="secondary" onclick="closeReport(event)">Back to Dealer View</button></div>
+ <div class="reportActions"><span id="reportOutlineHelp" class="reportEditHelp" style="display:none"></span><label style="font-weight:700">PDF layout <select id="estimatePdfLayout" aria-label="PDF layout"><option value="single">Single page</option><option value="expanded">Expanded - aerial, then details</option>{% if VECTOR_PDF_QA_FLAG == "1" %}<option value="vector">Vector Diagram - QA only</option>{% endif %}</select></label><button id="downloadPdfBtn" class="primary" onclick="downloadEstimatePDF()">DOWNLOAD ESTIMATE PDF</button><button class="secondary" onclick="printEstimate()">PRINT ESTIMATE</button><button class="primary" onclick="startNewProperty()">NEW PROPERTY / NEXT ESTIMATE</button><button id="backToDealerBtn" class="secondary" onclick="closeReport(event)">Back to Dealer View</button><button id="editRoofMeasurementBtn" class="secondary" onclick="closeReport(event,true)" style="display:none">EDIT ROOF MEASUREMENT</button></div>
  <p id="pdfLayoutHelp" class="pdfLayoutHelp" role="status" style="display:none;color:#664500;background:#fff7e6;padding:10px;border-radius:8px"></p>
 </div></div>
 
@@ -3164,7 +3164,9 @@ async function showCustomerEstimate(historicalMode=false,historicalDate='',corre
  if(el('pdfLayoutHelp')){el('pdfLayoutHelp').textContent='';el('pdfLayoutHelp').style.display='none'}
  if(!historicalMode&&typeof manualRoofQa==='function'&&manualRoofQa()&&traceMode){status('Save or cancel the roof section before creating the estimate.','warn');return}
  if(!historicalMode){const issue=quotePricingError();if(issue){status(issue,'error');return}}
- if(el('backToDealerBtn'))el('backToDealerBtn').textContent=manualRoofQa()&&measurementViewMode==='auto'&&manualPlanes.length?'EDIT MEASUREMENT':historicalMode?'EDIT MEASUREMENTS / PRICE':'Back to Dealer View';
+ const roofEditAvailable=manualRoofQa()&&measurementViewMode==='auto'&&manualPlanes.length;
+ if(el('backToDealerBtn'))el('backToDealerBtn').textContent=roofEditAvailable?'EDIT ESTIMATE':historicalMode?'EDIT MEASUREMENTS / PRICE':'Back to Dealer View';
+ if(el('editRoofMeasurementBtn'))el('editRoofMeasurementBtn').style.display=roofEditAvailable?'':'none';
  // Historical aerials are frozen canvases, not interactive outline editors.
  // Never leave another report's roof/area/line buttons above the saved image.
  if(historicalMode&&el('reportOutlineControls')){el('reportOutlineControls').style.display='none';el('reportOutlineTargetButtons')?.replaceChildren()}
@@ -3705,9 +3707,9 @@ async function confirmQaSubscriptionEditAccess(){
  }catch(e){status('Could not confirm current access. Keep this page open; your work is still here.','warn');return false}
 }
 let reportCloseInProgress=false;
-async function closeReport(e){
+async function closeReport(e,editMeasurement=false){
  if(reportMeasurementCorrection||reportCloseInProgress)return;
- const b=el('backToDealerBtn');
+ const b=el(editMeasurement?'editRoofMeasurementBtn':'backToDealerBtn');
  if(!e||!b||e.currentTarget!==b)return;
  if(!await confirmQaSubscriptionEditAccess())return;
  reportCloseInProgress=true;const label=b.textContent;b.disabled=true;b.textContent='OPENING EDITOR…';
@@ -3717,7 +3719,7 @@ async function closeReport(e){
   document.body.classList.remove('report-open');el('reportOverlay').style.display='none';
   if(customerMap){try{customerMap.remove()}catch(err){}customerMap=null}
   customerRgbLayer=null;customerOverlays=[];
-  estimateImageryMessage('');openEstimateRoofEditor();
+  estimateImageryMessage('');if(editMeasurement)openEstimateRoofEditor();else{renderSummary();el('roofingOptionsEditor')?.scrollIntoView({block:'center'});}
  }catch(err){const message='The editor could not load its imagery. Your measurements, pitch, pricing and customer details are retained. Retry Edit, or go back to Previous Estimates.';status(message,'error');estimateImageryMessage(message,false);}
  finally{reportCloseInProgress=false;b.disabled=false;b.textContent=label;attempt?.finish();if(document.body.classList.contains('report-open'))b.focus()}
 }
