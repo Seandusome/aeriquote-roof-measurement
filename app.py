@@ -1965,6 +1965,7 @@ function savedAreaGeometryError(inputAreas=commercialAreas){
  return '';
 }
 function quotePricingError(calc=null){
+ if(typeof roofingOptionsError==='function'){const optionIssue=roofingOptionsError();if(optionIssue)return optionIssue;}
  if(typeof pricedRoofGeometryError==='function'){const issue=pricedRoofGeometryError({businessType:currentBusinessType(),measurementMode:measurementViewMode,measureSource:el('measureSource')?.value||'google',structures,manualPlanes});if(issue)return issue;}
  if(typeof manualRoofQa==='function'&&manualRoofQa()&&measurementViewMode==='auto'){
   if(traceMode)return 'Save or cancel the roof section before creating the estimate.';
@@ -2087,7 +2088,7 @@ function resetReportForNewProperty(){
  customerRgbLayer=null;customerOverlays=[];quoteSnapshot=null;reportOutlines={};reportOutlineTarget=null;reportOutlineEditMode=false;reportOutlinePoints=[];reportOutlineTemp=[];reportCloseArmedAt=0;estimateOpenInProgress=false;pdfInProgress=false;if(customerMapBuildTimer){clearTimeout(customerMapBuildTimer);customerMapBuildTimer=null}if(el('createEstimateBtn'))el('createEstimateBtn').disabled=false;if(el('downloadPdfBtn'))el('downloadPdfBtn').disabled=false;
  const report=document.querySelector('#reportOverlay .report');if(report)report.classList.remove('estimate-editing');
 }
-function resetMeasurementForNewProperty(){el('estimateRoofSectionPicker')?.remove();areaRemeasureMode=false;manualRoofEditIndex=null;manualRoofEditScopeConfirmed=null;manualRoofInvalidateScope();
+function resetMeasurementForNewProperty(){if(typeof roofingOptionsState!=='undefined')roofingOptionsState=null;el('estimateRoofSectionPicker')?.remove();areaRemeasureMode=false;manualRoofEditIndex=null;manualRoofEditScopeConfirmed=null;manualRoofInvalidateScope();
  saveEstimateHistory.baseVersion=null;saveEstimateHistory.pending=null;saveEstimateHistory.cleanWorkspace=null;loadProperty.loadedAddressKey=null;
  savedEstimateEditContext=null;savedPropertyEditActive=false;savedStreetImageData='';savedJobDetails=null;if(el('estimatePeriod'))el('estimatePeriod').value='one_time';
  surfaceLineDraftOriginal=null;areaCorrectionOriginal=null;
@@ -2362,6 +2363,7 @@ function removeLastExtra(){
 function captureQuoteSnapshot(){
  const clone=x=>JSON.parse(JSON.stringify(x||[]));
  quoteSnapshot={manualRoofWorkflow:typeof manualRoofQa==='function'&&manualRoofQa()&&measurementViewMode==='auto'&&manualPlanes.some(p=>p.manual_roof_qa),roofScopeConfirmed:!!el('manualRoofScopeConfirmed')?.checked,warrantyBrand:accountWarrantyBrand,showWarrantyShield:!!el("showWarrantyShield")?.checked,structures:clone(structures),manualPlanes:clone(manualPlanes),measureSource:(el('measureSource')&&el('measureSource').value)||'google',adjustedArea:Number(el('adjustedArea')?.value||0),measurementMode:measurementViewMode,linearPoints:linearPoints.map(p=>[p.lat,p.lng]),linearFeet:linearFeetTotal(),areaPoints:areaPoints.map(p=>[p.lat,p.lng]),areaSqFt:multiAreaSaved()?multiAreaTotal():areaSqFtTotal(),commercialAreas:clone(commercialAreas),businessType:currentBusinessType(),dealerCountry:el('dealerCountry')?.value||'US',commercialLinearRate:commercialHasLinear()?commercialLinearRate():0,commercialLinearSaved:commercialHasLinear(),landscapingCombined:landscapingCombined(),landscapingAreaRate:landscapingCombined()?landscapingAreaRate():0,landscapingLinearRate:surfaceLinearJobRate(),pressureCombined:pressureCombined(),pressureAreaRate:pressureCombined()?pressureAreaRate():0,pressureLinearRate:surfaceLinearJobRate(),pavingCombined:pavingCombined(),pavingAreaRate:pavingCombined()?pavingAreaRate():0,pavingLinearRate:surfaceLinearJobRate()};
+ if(typeof roofingOptionsSnapshot==='function'&&roofingOptionsActive())quoteSnapshot.roofingOptions=roofingOptionsSnapshot();
  return quoteSnapshot;
 }
 function clearReportOutlineTemp(){reportOutlineTemp.forEach(x=>{try{customerMap&&customerMap.removeLayer(x)}catch(e){}});reportOutlineTemp=[];const svg=el('reportDrawLayer');if(svg)svg.innerHTML=''}
@@ -2978,7 +2980,7 @@ async function performEstimateHistorySave(){
   if(!r.ok){let message='';try{message=(await r.json()).error||''}catch(e){}const error=new Error(message||'save failed');error.status=r.status;throw error}
   const result=await r.json();if(!result||Array.isArray(result)||typeof result.id!=='string'||!result.id.trim()||typeof result.version!=='string'||!result.version.trim())throw new Error('Save acknowledgement unavailable');saveEstimateHistory.baseVersion=result.version;
   lastHistorySaveKey=saveKey;saveEstimateHistory.pending=null;saveEstimateHistory.cleanWorkspace=workspaceStamp;if(typeof window!=='undefined'&&window.aqRecovery)window.aqRecovery.saved();return true;
- }catch(e){saveEstimateHistory.lastFailureStatus=e.status||0;console.warn('AQ:estimate-save-failed');status(e.status===401?'Your login expired. This estimate was not saved. Keep this page open and sign in in another tab, then retry.':e.status===409?e.message:e.status>=400&&e.status<500&&e.message!=='save failed'?'Estimate not saved. '+e.message+' Your measurements are still here.':'Estimate not saved. Your measurements are still here. Check your connection, then select CREATE CUSTOMER ESTIMATE to retry.','error');return false}
+ }catch(e){saveEstimateHistory.lastFailureStatus=e.status||0;console.warn('AQ:estimate-save-failed');status(e.status===401?'Your login expired. This estimate was not saved. Keep this page open and sign in in another tab, then retry.':e.status===409?e.message:e.status>=400&&e.status<500&&e.message!=='save failed'?'Estimate not saved. '+e.message+' Your measurements are still here.':'Save could not be confirmed. Your measurements are still here. Check your connection, then select CREATE CUSTOMER ESTIMATE to check and retry safely.','error');return false}
 }
 let historyOpener=null,historyInert=[];
 function openEstimateHistory(){
@@ -3011,7 +3013,7 @@ async function searchEstimateHistory(){
  const q=(el('historySearch')?.value||'').trim(),box=el('historyResults');box.innerHTML='<div class="small" style="padding:14px 0">Searching…</div>';
  try{const r=await fetch('/api/estimates?q='+encodeURIComponent(q)),d=await r.json();if(!r.ok)throw new Error(d.error||'Search failed');if(!d.length){box.innerHTML='<div class="small" style="padding:14px 0">No saved estimates found.</div>';return}
  const shown=d;
- box.innerHTML=shown.map(x=>`<div class="historyRow"><div class="historyCustomer"><b>${escapeHistory(x.customer_name||'Homeowner')}</b><div class="small">${escapeHistory(x.customer_phone||'')}${x.customer_email?' • '+escapeHistory(x.customer_email):''}</div></div><div class="historyAddress"><b>${escapeHistory(x.address||'')}</b></div><div class="historyDate">${escapeHistory((x.created_at||'').slice(0,10))}</div><div class="historyAmount"><b>${money(x.total_price||0)}</b></div><div class="historyActions"><button class="secondary" onclick="viewSavedEstimate('${x.id}')">OPEN</button><button class="ghost" onclick="viewEstimateVersions('${x.id}')">VIEW HISTORY</button></div></div>`).join('');
+ box.innerHTML=shown.map(x=>`<div class="historyRow"><div class="historyCustomer"><b>${escapeHistory(x.customer_name||'Homeowner')}</b><div class="small">${escapeHistory(x.customer_phone||'')}${x.customer_email?' • '+escapeHistory(x.customer_email):''}</div></div><div class="historyAddress"><b>${escapeHistory(x.address||'')}</b></div><div class="historyDate">${escapeHistory((x.created_at||'').slice(0,10))}</div><div class="historyAmount"><b>${x.roofing_options_count>1?x.roofing_options_count+' options · Default: ':''}${money(x.total_price||0)}</b></div><div class="historyActions"><button class="secondary" onclick="viewSavedEstimate('${x.id}')">OPEN</button><button class="ghost" onclick="viewEstimateVersions('${x.id}')">VIEW HISTORY</button></div></div>`).join('');
  }catch(e){box.innerHTML='<div class="error" style="padding:14px 0">Could not load previous estimates.</div>'}
 }
 async function updateJobStatus(id,value){
@@ -3050,10 +3052,11 @@ function savedMeasurementSummary(p,v={}){
 }
 function savedVersionCard(v,label,estimateId,versionIndex){
  const p=v.payload||{};
- return `<div style="padding:12px;border:1px solid var(--line);border-radius:10px;margin-top:9px;background:#fff"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start"><div><b>${escapeHistory(label)}</b><div class="small">${escapeHistory((v.saved_at||v.created_at||v.revised_at||'').replace('T',' ').replace('Z',''))}</div></div><div style="font-size:18px;font-weight:900;color:var(--green2)">${money(p.total_price??v.total_price??0)}</div></div><div style="margin-top:7px"><b>${escapeHistory(p.customer_name||v.customer_name||'Homeowner')}</b></div><div class="small">${escapeHistory(p.address||v.address||'')}</div><div class="small">${savedMeasurementSummary(p,v)}${p.customer_phone?' • '+escapeHistory(p.customer_phone):''}${p.customer_email?' • '+escapeHistory(p.customer_email):''}</div>${p.customer_notes?'<details style="margin-top:8px"><summary>INTERNAL JOB NOTES</summary><div style="white-space:pre-wrap;padding:8px 0">'+escapeHistory(p.customer_notes)+'</div></details>':''}<div style="margin-top:10px"><button class="secondary" onclick="openHistoricalEstimate('${estimateId}',${versionIndex})">OPEN ESTIMATE</button></div></div>`;
+ return `<div style="padding:12px;border:1px solid var(--line);border-radius:10px;margin-top:9px;background:#fff"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start"><div><b>${escapeHistory(label)}</b><div class="small">${escapeHistory((v.saved_at||v.created_at||v.revised_at||'').replace('T',' ').replace('Z',''))}</div></div><div style="font-size:18px;font-weight:900;color:var(--green2)">${p.quote?.roofingOptions?.length>1?p.quote.roofingOptions.length+' options · Default: ':''}${money(p.total_price??v.total_price??0)}</div></div><div style="margin-top:7px"><b>${escapeHistory(p.customer_name||v.customer_name||'Homeowner')}</b></div><div class="small">${escapeHistory(p.address||v.address||'')}</div><div class="small">${savedMeasurementSummary(p,v)}${p.customer_phone?' • '+escapeHistory(p.customer_phone):''}${p.customer_email?' • '+escapeHistory(p.customer_email):''}</div>${p.customer_notes?'<details style="margin-top:8px"><summary>INTERNAL JOB NOTES</summary><div style="white-space:pre-wrap;padding:8px 0">'+escapeHistory(p.customer_notes)+'</div></details>':''}<div style="margin-top:10px"><button class="secondary" onclick="openHistoricalEstimate('${estimateId}',${versionIndex})">OPEN ESTIMATE</button></div></div>`;
 }
 function setSavedField(id,value){const n=el(id);if(n)n.value=value??''}
 function restoreSavedQuoteFields(p,snap,pr){
+ if(typeof roofingOptionsState!=='undefined')roofingOptionsState=snap.roofingOptions?JSON.parse(JSON.stringify(snap.roofingOptions)).map(o=>({...o,rate:'rate' in o?o.rate:o.pricing.price})):null;
  // Startup autofill cleanup must never erase acknowledged/restored customer text.
  clearNewJobCustomer.preserve=true;
  setSavedField('estimatePeriod',estimatePeriodValue(pr.estimatePeriod||'one_time',snap.businessType||'roofing'));
@@ -3243,7 +3246,9 @@ async function showCustomerEstimate(historicalMode=false,historicalDate='',corre
    price+=`<div class="line"><span>Subtotal Before Tax</span><b>${money(calc.taxBase)}</b></div><div class="line"><span>Sales Tax (${calc.gst}%)</span><b>${money(calc.gstAmt)}</b></div>${calc.pst?`<div class="line"><span>Additional Tax (${calc.pst}%)</span><b>${money(calc.pstAmt)}</b></div>`:''}`;
  }
  price+=`<div class="line grand"><span>TOTAL (${currencyCode()})</span><span>${money(calc.total)}${escapeHistory(estimatePeriodSuffix(calc.estimatePeriod))}</span></div>`;
+ if(snap.businessType==='roofing'&&snap.roofingOptions?.length)price=roofingOptionRows(snap.roofingOptions);
  el('rPricing').innerHTML=price;
+ const multiRoofOptions=snap.businessType==='roofing'&&snap.roofingOptions?.length>1;const singleLayout=el('estimatePdfLayout')?.querySelector('option[value=single]');if(singleLayout){singleLayout.disabled=!!multiRoofOptions;singleLayout.textContent=multiRoofOptions?'Single page — one option only':'Single page';}if(multiRoofOptions){el('estimatePdfLayout').value='expanded';el('pdfLayoutHelp').textContent='This estimate has multiple roofing options. Use Expanded PDF to include every option clearly.';el('pdfLayoutHelp').style.display='block';}
  if(!historicalMode&&!correctionRefresh&&(await saveEstimateHistory())===false){estimateActionMessage(el('status')?.textContent||'Estimate was not saved. Your measurements are still here.');return}
  reportOpenedAt=Date.now();
  document.body.classList.add('report-open');
@@ -3404,6 +3409,7 @@ async function buildExpandedEstimatePDF(report){
   const space=text.slice(0,lo).lastIndexOf(' ');if(space>lo*.8)lo=space+1;
   const head=fragment(0,lo),tail=fragment(lo,text.length);if(!head||!tail||!head.textContent.trim()||!tail.textContent.trim())return null;
   if(head.textContent+tail.textContent!==text)throw new Error('Expanded text pagination did not preserve the complete section.');
+  if(block.classList.contains('roofing-option-report')){const label=block.querySelector('h3')?.textContent||block.querySelector('[data-option-continuation]')?.dataset.optionContinuation||'Roofing option';const heading=document.createElement('div');heading.dataset.optionContinuation=label.replace(/ — continued$/,'');heading.textContent=heading.dataset.optionContinuation+' — continued';Object.assign(heading.style,{display:'block',position:'static',fontWeight:'bold',fontSize:'18px',lineHeight:'1.35',margin:'0 0 8px'});tail.prepend(heading);}
   return {head,tail};
  }
  const pages=[],bodies=[];
@@ -3417,6 +3423,34 @@ async function buildExpandedEstimatePDF(report){
   const mapBody=page(outlineOnly?'SAVED ROOF OUTLINE - IMAGERY OMITTED':'PROPERTY AERIAL - MEASURED SERVICE AREAS');
   if(aerial){const legend=document.createElement('div');Object.assign(legend.style,{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:'5px 14px',fontSize:'14px',paddingTop:'8px'});areas.forEach((a,i)=>{const item=document.createElement('div');item.textContent=(i+1)+'. '+(a.name||'Service Area')+' - '+fmt(a.sqft)+' ft²';legend.appendChild(item)});mapBody.appendChild(legend);const img=document.createElement('img');img.src=aerial.toDataURL('image/jpeg',.95);const fitted=expandedAerialSize(aerial.width,aerial.height,mapBody.clientWidth,mapBody.clientHeight-legend.offsetHeight-10);img.dataset.expandedAerial='true';Object.assign(img.style,{display:'block',width:fitted.width+'px',height:fitted.height+'px',margin:'0 auto'});mapBody.insertBefore(img,legend);await img.decode()}
   else{const note=document.createElement('p');note.textContent='Property imagery omitted from this estimate.';mapBody.appendChild(note)}
+  const multipleRoofOptions=quoteSnapshot?.businessType==='roofing'&&quoteSnapshot?.roofingOptions?.length>1;
+  if(multipleRoofOptions){
+   // Alternatives get the whole page width; ordinary exports retain the old layout.
+   const summary=document.createElement('div');summary.appendChild(clone(el('rProperty')));mapBody.appendChild(summary);
+   const marketing=el('rMarketingPanel');if(marketing&&!marketing.classList.contains('marketingHidden')){const section=document.createElement('div');section.appendChild(clone(el('rMarketingHeading')));const benefits=document.createElement('div');Object.assign(benefits.style,{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:'6px 14px',fontSize:'15px'});[...el('rMarketingBenefits').children].forEach(n=>benefits.appendChild(clone(n)));section.appendChild(benefits);const warranty=el('rMarketingWarranty');if(warranty&&!warranty.classList.contains('marketingHidden'))section.appendChild(clone(warranty));summary.appendChild(section);}
+   const street=el('rStreet');if(street&&street.style.display!=='none'&&street.complete&&street.naturalWidth){const image=clone(street),fitted=expandedAerialSize(street.naturalWidth,street.naturalHeight,565,120);Object.assign(image.style,{display:'block',width:fitted.width+'px',height:fitted.height+'px',margin:'8px auto'});summary.append(image,clone(el('rStreetMeta')));}
+   if(aerial){const img=mapBody.querySelector('[data-expanded-aerial]'),fitted=expandedAerialSize(aerial.width,aerial.height,mapBody.clientWidth,mapBody.clientHeight-summary.offsetHeight-20);Object.assign(img.style,{width:fitted.width+'px',height:fitted.height+'px'});}
+   let body=page('ROOFING ALTERNATIVES — CHOOSE ONE');
+   const intro=clone(el('rPricing').querySelector('p'));if(intro)body.appendChild(intro);
+   const cards=[...el('rPricing').querySelectorAll('.roofing-option-report')].map(clone);
+   const contact=clone(report.querySelector('.cta'));
+   const grid=document.createElement('div');Object.assign(grid.style,{display:'grid',gridTemplateColumns:`repeat(${cards.length},minmax(0,1fr))`,gap:'16px',alignItems:'start'});cards.forEach(c=>grid.appendChild(c));body.appendChild(grid);if(contact)body.appendChild(contact);
+   if(body.scrollHeight>body.clientHeight){
+    grid.remove();contact?.remove();
+    for(const card of cards){
+     card.style.margin='12px 0';body.appendChild(card);
+     if(body.scrollHeight>body.clientHeight){card.remove();body=page('ROOFING ALTERNATIVES — CONTINUED (CHOOSE ONE)');body.appendChild(card);}
+     while(body.scrollHeight>body.clientHeight){card.remove();const split=splitExpandedTextBlock(card,body,body.clientHeight);if(!split)throw new Error('A roofing option cannot fit legibly on an expanded page.');body.appendChild(split.head);body=page('ROOFING ALTERNATIVES — CONTINUED (CHOOSE ONE)');card.replaceChildren(...split.tail.childNodes);body.appendChild(card);}
+    }
+    if(contact){body.appendChild(contact);if(body.scrollHeight>body.clientHeight){const contactHeight=contact.getBoundingClientRect().height+24;contact.remove();
+      const last=body.lastElementChild;last?.remove();
+      const split=last?splitExpandedTextBlock(last,body,body.clientHeight-contactHeight):null;
+      if(split)body.appendChild(split.head);
+      body=page('ROOFING ALTERNATIVES — CONTINUED (CHOOSE ONE)');if(last)body.appendChild(split?split.tail:last);body.appendChild(contact);
+      if(body.scrollHeight>body.clientHeight)throw new Error('Contact details cannot fit legibly with the final option.');
+    }}
+   }
+  }else{
   const left=[],right=[];
   const title=text=>{const n=document.createElement('div');n.className='reportTitle';n.textContent=text;return n};
   left.push(title('MEASUREMENTS'));
@@ -3427,13 +3461,14 @@ async function buildExpandedEstimatePDF(report){
   const cta=report.querySelector('.cta');if(cta)right.push(clone(cta));
   const street=el('rStreet');if(street&&street.style.display!=='none'&&street.complete&&street.naturalWidth){const image=clone(street);const fitted=expandedAerialSize(street.naturalWidth,street.naturalHeight,565,170);Object.assign(image.style,{display:'block',width:fitted.width+'px',height:fitted.height+'px',margin:'0 auto'});image.dataset.expandedStreetImage='true';const block=document.createElement('div');block.appendChild(image);block.appendChild(clone(el('rStreetMeta')));right.push(block)}
   let continuation=false;
-  while(left.length||right.length){const body=page(continuation?'ESTIMATE DETAILS - CONTINUED':'MEASUREMENTS & ESTIMATE DETAILS');Object.assign(body.style,{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'22px',alignItems:'start'});
+  while(left.length||right.length){const body=page(quoteSnapshot?.roofingOptions?.length>1?(continuation?'ROOFING ALTERNATIVES - CONTINUED (CHOOSE ONE)':'MEASUREMENTS & ROOFING ALTERNATIVES'):continuation?'ESTIMATE DETAILS - CONTINUED':'MEASUREMENTS & ESTIMATE DETAILS');Object.assign(body.style,{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'22px',alignItems:'start'});
    for(const queue of [left,right]){const col=document.createElement('div');col.style.minWidth='0';body.appendChild(col);let added=0;
     while(queue.length){const block=queue[0];block.style.overflowWrap='anywhere';block.style.breakInside='avoid';col.appendChild(block);fitExpandedStreetBlock(block,col,body.clientHeight);
      if(col.scrollHeight>body.clientHeight){block.remove();if(!added){const split=splitExpandedTextBlock(block,col,body.clientHeight);if(!split)throw new Error('An estimate section cannot fit on an expanded page. Review that section before exporting.');col.appendChild(split.head);queue[0]=split.tail;}break}
      queue.shift();added++;
     }
    }continuation=true;
+  }
   }
   const {jsPDF}=window.jspdf,pdf=new jsPDF({orientation:'landscape',unit:'in',format:'letter',compress:true});
   let repeatedHeader=null;const repeatedHeaderHeight=pages[0].querySelector('.reportTitle').offsetTop;
@@ -3542,7 +3577,7 @@ async function confirmEstimateExportAccess(){
  }catch(e){status('Could not verify your access. Your estimate is unchanged. Check your connection and retry the export.','warn');return false}
  finally{clearTimeout(timeout)}
 }
-async function printEstimate(){if(!await confirmEstimateExportAccess())return;if(typeof savedDiagramGeometryError==='function'){const issue=savedDiagramGeometryError(quoteSnapshot);if(issue){status(issue,'warn');return}}if(typeof pricedRoofGeometryError==='function'){const issue=pricedRoofGeometryError(quoteSnapshot);if(issue){status(issue,'warn');return}}if(reportMeasurementCorrection){el('reportOutlineHelpTop').textContent='Save or cancel the measurement correction before printing.';return}window.print()}
+async function printEstimate(){if(quoteSnapshot?.roofingOptions?.length>1){el('estimatePdfLayout').value='expanded';return await downloadEstimatePDF();}if(!await confirmEstimateExportAccess())return;if(typeof savedDiagramGeometryError==='function'){const issue=savedDiagramGeometryError(quoteSnapshot);if(issue){status(issue,'warn');return}}if(typeof pricedRoofGeometryError==='function'){const issue=pricedRoofGeometryError(quoteSnapshot);if(issue){status(issue,'warn');return}}if(reportMeasurementCorrection){el('reportOutlineHelpTop').textContent='Save or cancel the measurement correction before printing.';return}window.print()}
 async function downloadEstimatePDF(){
  if(!await confirmEstimateExportAccess())return;
  if(typeof savedDiagramGeometryError==='function'){const issue=savedDiagramGeometryError(quoteSnapshot);if(issue){status(issue,'warn');return}}
@@ -3553,12 +3588,13 @@ async function downloadEstimatePDF(){
  if((quoteSnapshot?.structures||[]).some(st=>st.needs_remeasure||st.automatic_review_warning)){status('This estimate contains a roof with unverified coverage. Remeasure it and create a corrected estimate before downloading a PDF.','warn');return}
  const btn=el('downloadPdfBtn'),report=document.querySelector('#reportOverlay .report');
  if(!report){status('Create the customer estimate first.','error');return}
+ if(quoteSnapshot?.roofingOptions?.length>1&&el('estimatePdfLayout')?.value!=='expanded'){const message='This estimate has multiple roofing options. Use Expanded PDF to include every option clearly.';el('pdfLayoutHelp').textContent=message;el('pdfLayoutHelp').style.display='block';status(message,'warn');return;}
  if(reportOutlineEditMode){if(el('reportOutlineHelpTop'))el('reportOutlineHelpTop').textContent='Save the outline before downloading the PDF.';return}
  if(estimateOpenInProgress){status('Wait for the current estimate aerial to finish loading before downloading.','warn');return}
  if(pdfInProgress)return;
  if(el('estimatePdfLayout')?.value==='vector')return await downloadVectorDiagramPDF(report);
  if(typeof html2canvas==='undefined'||!window.jspdf){status('PDF tools did not load. Check the internet connection, then reopen the estimate.','error');return}
- if(el('pdfLayoutHelp')){el('pdfLayoutHelp').textContent='';el('pdfLayoutHelp').style.display='none'}
+ if(el('pdfLayoutHelp')){const multiple=quoteSnapshot?.roofingOptions?.length>1;el('pdfLayoutHelp').textContent=multiple?'This estimate has multiple roofing options. Use Expanded PDF to include every option clearly.':'';el('pdfLayoutHelp').style.display=multiple?'block':'none'}
  pdfInProgress=true;
  const src=(el('measureSource')&&el('measureSource').value)||'google';
  const oldText=btn?btn.textContent:'';if(btn){btn.disabled=true;btn.textContent='CREATING PDF…'}
@@ -3836,9 +3872,10 @@ function coordinatesEntered(){
 
 
 function syncPropertyProvince(){if(el('propertyProvince')?.value)setPropertyRegion(el('propertyProvince').value);renderSummary();}
-const _aeriRenderSummary=renderSummary;renderSummary=function(){const r=_aeriRenderSummary.apply(this,arguments);setTimeout(()=>applyBusinessTerminology(),0);return r};
+const _aeriRenderSummary=renderSummary;renderSummary=function(){const r=_aeriRenderSummary.apply(this,arguments);setTimeout(()=>applyBusinessTerminology(),0);if(typeof renderRoofingOptions==='function')renderRoofingOptions();return r};
 </script>
 <script src="/static/estimate_imagery.js"></script>
+<script src="/static/roofing_options.js"></script>
 <script src="/static/workspace_drafts.js"></script>
 </body></html>"""
 
@@ -4990,7 +5027,7 @@ def create_session(key,lat,lng,street_url=None,mode="solar",layers=None,anchor_l
 
 @app.after_request
 def retain_property_session(response):
-    if request.path in {'/','/static/workspace_drafts.js','/static/estimate_imagery.js'} or request.path.startswith('/api/workspace-drafts'):
+    if request.path in {'/','/static/workspace_drafts.js','/static/estimate_imagery.js','/static/roofing_options.js'} or request.path.startswith('/api/workspace-drafts'):
         response.headers['Cache-Control']='private, no-store'
     if request.method == "POST" and response.status_code == 200 and request.path in {"/property","/structure","/locate-building"}:
         result = response.get_json(silent=True) or {}
@@ -5425,7 +5462,19 @@ def estimate_pricing_error(payload):
         if not isinstance(roofs,list) or any(not isinstance(roof,dict) for roof in roofs):return "Saved roofs must be a list."
         if any(roof.get("needs_remeasure") or roof.get("automatic_review_warning") for roof in roofs):
             return "Remeasure the flagged roof before saving an estimate."
-    return snapshot_error(payload) or pricing_error(payload)
+    from roofing_options import options_error
+    return snapshot_error(payload) or pricing_error(payload) or options_error(payload)
+
+@app.after_request
+def protect_roofing_alternatives_from_old_clients(response):
+    if request.path.startswith(("/api/estimates", "/api/workspace-drafts")) and response.is_json and response.status_code < 300 and request.headers.get("X-AeriQuote-Roofing-Options") != "1":
+        from roofing_options import contains_alternatives
+        if contains_alternatives(response.get_json(silent=True)):
+            response=jsonify(error="This saved work has roofing alternatives. Reload AeriQuote to open it; the saved alternatives are unchanged.")
+            response.status_code=409
+            response.headers["Cache-Control"]="private, no-store"
+    return response
+
 
 def estimate_version(payload):
     if isinstance(payload,str):payload=json.loads(payload)
@@ -5573,6 +5622,9 @@ def estimate_history_api():
                 if norm(row["address"])==address_key:
                     existing=row;break
             if existing:
+                from roofing_options import contains_alternatives
+                if contains_alternatives(json.loads(existing["payload"])) and (request.headers.get("X-AeriQuote-Roofing-Options")!="1" or "roofingOptions" not in (d.get("quote") or {})):
+                    return jsonify(error="This estimate has roofing alternatives. Reload AeriQuote before editing; the saved alternatives are unchanged."),409
                 base=request.headers.get("If-Match")
                 if base and base!=estimate_version(existing["payload"]):return jsonify(error="This estimate changed in another session. Your measurements are still here. Reopen the latest saved version before saving changes."),409
                 # Pricing edits do not own booking/payment fields; dedicated endpoints do.
@@ -5614,6 +5666,7 @@ def estimate_history_api():
                 payload=json.loads(full["payload"] or "{}") if full else {}
             except Exception:
                 payload={}
+            item["roofing_options_count"]=len((payload.get("quote") or {}).get("roofingOptions") or [])
             item["job_status"]=str(payload.get("job_status") or "Estimate")
             item["scheduled_date"]=str(payload.get("scheduled_date") or "")
             item["completion_date"]=str(payload.get("completion_date") or "")
