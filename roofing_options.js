@@ -88,3 +88,11 @@ document.addEventListener('click',e=>{
  }
 });
 renderRoofingOptions();
+
+// Offer a deliberate image-free view after aerial failure; never resave or remeasure.
+const roofingImageryMessage=estimateImageryMessage;
+estimateImageryMessage=function(text,retry=false){
+ roofingImageryMessage(text,retry);
+ let button=el('useSavedRoofDiagram');if(!button){button=document.createElement('button');button.type='button';button.id='useSavedRoofDiagram';button.textContent='CONTINUE WITHOUT PROPERTY PHOTOS';button.onclick=()=>showEstimateWithoutPropertyImages();el('estimateImageryStatus').appendChild(button);}
+ button.hidden=!retry;
+};
