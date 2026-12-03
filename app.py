@@ -19,6 +19,7 @@ from storage_checks import init_storage_db, register_storage
 try:
     import psycopg
     from psycopg.rows import dict_row
+    from psycopg.conninfo import conninfo_to_dict
 except ImportError:
     psycopg=None
     dict_row=None
@@ -74,7 +75,9 @@ def estimate_db():
     if DATABASE_URL:
         if psycopg is None:
             raise RuntimeError("DATABASE_URL is configured but psycopg is not installed. Add psycopg[binary] to requirements.txt.")
-        raw=psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10)
+        tls_mode=conninfo_to_dict(DATABASE_URL).get("sslmode",os.environ.get("PGSSLMODE","require"))
+        raw=psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10,
+                            sslmode=tls_mode if tls_mode in ("verify-ca","verify-full") else "require")
         con=DBCompat(raw, True)
         schema_key=("postgres",DATABASE_URL)
     else:
