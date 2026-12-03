@@ -3425,6 +3425,10 @@ async function buildExpandedEstimatePDF(report){
   let lo=0,hi=text.length;while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(fits(mid))lo=mid;else hi=mid-1}
   if(!lo||lo>=text.length)return null;
   const space=text.slice(0,lo).lastIndexOf(' ');if(space>lo*.8)lo=space+1;
+  if(quoteSnapshot?.roofingOptions?.length>1&&block.classList.contains('roofing-option-report')){
+   // Descriptions may continue, but keep all financial rows together and intact.
+   const firstLine=block.querySelector('.line');if(firstLine){const range=document.createRange();range.selectNodeContents(block);range.setEndBefore(firstLine);const financialStart=range.toString().length;if(financialStart>0&&lo>financialStart)lo=financialStart;}
+  }
   const head=fragment(0,lo),tail=fragment(lo,text.length);if(!head||!tail||!head.textContent.trim()||!tail.textContent.trim())return null;
   if(head.textContent+tail.textContent!==text)throw new Error('Expanded text pagination did not preserve the complete section.');
   if(block.classList.contains('roofing-option-report')){const label=block.querySelector('h3')?.textContent||block.querySelector('[data-option-continuation]')?.dataset.optionContinuation||'Roofing option';const heading=document.createElement('div');heading.dataset.optionContinuation=label.replace(/ — continued$/,'');heading.textContent=heading.dataset.optionContinuation+' — continued';Object.assign(heading.style,{display:'block',position:'static',fontWeight:'bold',fontSize:'18px',lineHeight:'1.35',margin:'0 0 8px'});tail.prepend(heading);}
@@ -3457,15 +3461,13 @@ async function buildExpandedEstimatePDF(report){
     grid.remove();contact?.remove();
     for(const card of cards){
      card.style.margin='12px 0';body.appendChild(card);
-     if(body.scrollHeight>body.clientHeight){card.remove();body=page('ROOFING ALTERNATIVES — CONTINUED (CHOOSE ONE)');body.appendChild(card);}
+     if(body.scrollHeight>body.clientHeight&&body.querySelectorAll('.roofing-option-report').length>1){card.remove();body=page('ROOFING ALTERNATIVES — CONTINUED (CHOOSE ONE)');body.appendChild(card);}
      while(body.scrollHeight>body.clientHeight){card.remove();const split=splitExpandedTextBlock(card,body,body.clientHeight);if(!split)throw new Error('A roofing option cannot fit legibly on an expanded page.');body.appendChild(split.head);body=page('ROOFING ALTERNATIVES — CONTINUED (CHOOSE ONE)');card.replaceChildren(...split.tail.childNodes);body.appendChild(card);}
     }
-    if(contact){body.appendChild(contact);if(body.scrollHeight>body.clientHeight){const contactHeight=contact.getBoundingClientRect().height+24;contact.remove();
-      const last=body.lastElementChild;last?.remove();
-      const split=last?splitExpandedTextBlock(last,body,body.clientHeight-contactHeight):null;
-      if(split)body.appendChild(split.head);
-      body=page('ROOFING ALTERNATIVES — CONTINUED (CHOOSE ONE)');if(last)body.appendChild(split?split.tail:last);body.appendChild(contact);
-      if(body.scrollHeight>body.clientHeight)throw new Error('Contact details cannot fit legibly with the final option.');
+    if(contact){body.appendChild(contact);if(body.scrollHeight>body.clientHeight){contact.remove();
+      // Keep every option intact; contact details may continue on a separate page.
+      body=page('CONTACT DETAILS');body.appendChild(contact);
+      if(body.scrollHeight>body.clientHeight)throw new Error('Contact details cannot fit legibly on an expanded page.');
     }}
    }
   }else{
