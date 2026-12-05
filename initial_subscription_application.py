@@ -1,4 +1,4 @@
-"""Default-OFF local QA application integration. No real provider implementation."""
+"""Default-OFF local QA application integration. Provider transport is explicitly gated."""
 import hmac,secrets,json,uuid
 from dataclasses import asdict
 from flask import request,session,jsonify
@@ -27,13 +27,16 @@ class CanonicalVerifier:
 
     Generic validators reused from the earlier recorded-object boundary; its old
     pinned normalize() is NOT called or relabelled as a newer Stripe contract.
-    A real Stripe retrieval/object adapter is still absent.
+    Real Stripe retrieval is separate; actual account verification remains pending.
     """
     def __init__(self,provider):self.provider=provider
     def retrieve_initial_payment(self,binding,receipt):
         x=self.provider.retrieve_canonical(binding['checkout_id'])
         try:
-            require(x['fixture_contract']=='initial-canonical-v1','Fixture contract required')
+            if x.get('canonical_contract') is not None:
+                require(x['canonical_contract']=='initial-payment-v1' and x['stripe_api_version']=='2026-11-18.endive','Pinned canonical contract required')
+            else:
+                require(self.provider.fixture_only is True and x['fixture_contract']=='initial-canonical-v1','Explicit fixture contract required')
             c,s,i,p,pay,charge=x['checkout'],x['subscription'],x['invoice'],x['price'],x['payment'],x['charge']
             require(x['account_scope']==binding['account_scope'],'Account context mismatch')
             require(all(o['livemode'] is False for o in [c,s,i,p,pay]),'Test objects required')
@@ -170,8 +173,11 @@ class ApplicationService:
 def is_public_hook(app,path):return bool(app.extensions.get('initial_subscription_qa') and path==HOOK)
 
 
-def install(app,db,owner_context,provider,catalog,scope,secret,clock):
-    if provider.fixture_only is not True:raise ValueError('Only explicit fictional provider permitted')
+def install(app,db,owner_context,provider,catalog,scope,secret,clock,*,allow_sandbox=False):
+    if provider.fixture_only is not True:
+        from stripe_initial_provider import StripeInitialProvider
+        if not (allow_sandbox is True and isinstance(provider,StripeInitialProvider) and provider.transport.allow_network is True and provider.scope==scope):
+            raise ValueError('Actual sandbox provider remains disabled')
     service=ApplicationService(db,provider,catalog,scope,clock)
     app.extensions['initial_subscription_qa']=service
     register_test_intake(app,Inbox(db),scope=scope,signing_secret=secret,enabled=True,path=HOOK)

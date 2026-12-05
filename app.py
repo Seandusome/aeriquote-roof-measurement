@@ -4730,7 +4730,7 @@ def configure_initial_subscription_qa(provider,catalog,scope,secret,clock):
     if os.environ.get('AERIQUOTE_INITIAL_SUBSCRIPTION_QA')!='1' or host!='127.0.0.1':
         raise RuntimeError('Initial subscriptions require an isolated loopback QA database')
     return install(app,estimate_db,lambda: session.get('dealer_id') if is_dealer_owner() else None,
-                   provider,catalog,scope,secret,clock)
+                   provider,catalog,scope,secret,clock,allow_sandbox=os.environ.get('AERIQUOTE_INITIAL_SUBSCRIPTION_SANDBOX_QA')=='1')
 
 @app.before_request
 def require_dealer_login():
