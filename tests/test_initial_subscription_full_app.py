@@ -19,8 +19,8 @@ def sql(q,args=()):
     with psycopg.connect(URL,autocommit=True,row_factory=dict_row,options='-c search_path='+SCHEMA) as c:
         r=c.execute(q,args)
         return r.fetchall() if r.description else None
-def drain():
-    result=subprocess.run(['python3',str(RUNNER),'--drain'],env=ENV,cwd=R,capture_output=True,text=True)
+def drain(extra=None):
+    result=subprocess.run(['python3',str(RUNNER),'--drain'],env=dict(ENV,**(extra or {})),cwd=R,capture_output=True,text=True)
     with open(ROOT/'worker-runs.log','a') as f:f.write(result.stdout+'\n'+result.stderr+'\n')
     result.check_returncode()
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -146,6 +146,19 @@ class Tests(unittest.TestCase):
         sql('UPDATE fixture_provider_records SET payload=%s WHERE intent_id=%s',(json.dumps(x),self.intent()['intent_id']))
         self.webhook(x);drain();self.assertEqual(self.grants(),[])
         self.assertEqual(self.client.get(BASE+'/api/subscriptions/initial',timeout=5).json()['status'],'review')
+
+    def test_retry_metadata_change_during_retrieval_is_not_purchase_change(self):
+        self.create();x=self.canonical();self.webhook(x)
+        drain({'QA_ADVANCE_RETRY_METADATA':'1'})
+        self.assertEqual(len(self.grants()),1)
+        self.assertNotEqual(self.intent()['status'],'review')
+        self.assertGreaterEqual(self.intent()['attempts'],3)
+
+    def test_concurrent_worker_processes_apply_one_initial_grant(self):
+        self.create();x=self.canonical();self.webhook(x)
+        with ThreadPoolExecutor(max_workers=3) as pool:list(pool.map(lambda _:drain(),range(3)))
+        drain();self.assertEqual(len(self.grants()),1)
+        self.assertNotEqual(self.intent()['status'],'review')
 
     def test_upgrades_and_changing_pending_plan_unavailable(self):
         self.create();self.assertEqual(self.create('pro').status_code,409)

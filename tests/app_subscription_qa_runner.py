@@ -13,6 +13,16 @@ try:
 finally:c.close()
 Inbox(a.estimate_db).initialize()
 provider=FixtureProvider(a.estimate_db)
+# Test-only deterministic interleaving: another worker advances retry metadata.
+if os.environ.get('QA_ADVANCE_RETRY_METADATA')=='1':
+    original=provider.retrieve_canonical
+    def advanced(checkout):
+        value=original(checkout);con=a.estimate_db()
+        try:
+            con.execute('UPDATE initial_checkout_intents SET attempts=attempts+1 WHERE checkout_id=?',(checkout,));con.commit()
+        finally:con.close()
+        return value
+    provider.retrieve_canonical=advanced
 service=a.configure_initial_subscription_qa(provider,{p:'price_fixture_'+p for p in ['basic','pro','business']},'acct_fictional',lambda:'whsec_FICTIONAL_APP_QA',lambda:1796472060)
 if '--drain' in sys.argv:print(json.dumps(service.recover()))
 else:

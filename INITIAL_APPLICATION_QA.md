@@ -32,3 +32,5 @@ Actual server restart is tested. A lost provider-create acknowledgement is injec
 - Review production schema installation, worker scheduling/retry monitoring, credentials and endpoint configuration separately. No hosted settings or health path changed here.
 - In the existing sandbox only, once separately resumed, verify each USD plan: owner consent/Checkout, successful payment, signed delivery, canonical verification, one allowance; authentication/failed/abandoned payment; duplicate/out-of-order delivery, lost acknowledgement and restart; wrong account/business/price; unsupported adjusted invoices and no automatic upgrade.
 - Reconfirm PostgreSQL18.6/full-app deployment integration and tax/refund/dispute/reversal policy before enabling collection. Live payments remain disabled. Upgrades remain deferred and unavailable.
+
+Final source-review correction: mutable retry counters are excluded from immutable purchase identity comparisons. Forced metadata changes during canonical retrieval and concurrent worker processes are separately tested; explicit review holds remain protected.

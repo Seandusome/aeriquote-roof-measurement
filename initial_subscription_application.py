@@ -100,6 +100,11 @@ class ApplicationService:
             return 'active' if grant and grant['price_id']==intent['price_id'] else intent['status']
         finally:con.close()
 
+    @staticmethod
+    def same_purchase(left,right):
+        fields=('business_id','intent_id','account_scope','customer_id','plan_code','price_id','approved_total')
+        return all(left[key]==right[key] for key in fields)
+
     def ensure_checkout(self,business):
         intent=self.intent(business)
         if intent['checkout_id']:return intent
@@ -110,7 +115,7 @@ class ApplicationService:
         try:
             lock_account(con,business)
             row=con.execute('SELECT * FROM initial_checkout_intents WHERE business_id=? FOR UPDATE',(business,)).fetchone()
-            if dict(row)!=intent and row['checkout_id']!=checkout['id']:raise ReviewRequired('Intent changed')
+            if not self.same_purchase(row,intent) or row['checkout_id'] not in (None,checkout['id']):raise ReviewRequired('Intent changed')
             con.execute("UPDATE initial_checkout_intents SET checkout_id=?,status='waiting' WHERE business_id=?",(checkout['id'],business));con.commit()
         finally:con.close()
         return self.intent(business)
@@ -131,7 +136,7 @@ class ApplicationService:
         try:
             lock_account(con,business)
             current=con.execute('SELECT * FROM initial_checkout_intents WHERE business_id=? FOR UPDATE',(business,)).fetchone()
-            if dict(current)!=intent:raise ReviewRequired('Checkout intent changed')
+            if not self.same_purchase(current,intent) or current['checkout_id']!=intent['checkout_id'] or current['status']=='review':raise ReviewRequired('Checkout intent changed')
             existing=con.execute('SELECT * FROM initial_subscription_bindings WHERE business_id=?',(business,)).fetchone()
             if existing and dict(existing)!=binding:raise ReviewRequired('Existing binding protected')
             if not existing:con.execute('INSERT INTO initial_subscription_bindings VALUES(?,?,?,?,?,?,?,?,?)',tuple(binding.values()))
