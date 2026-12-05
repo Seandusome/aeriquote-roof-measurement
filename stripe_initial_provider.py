@@ -24,9 +24,12 @@ def ref(value,prefix=None):
     return value
 
 
-def obj(value,kind,identifier=None):
+def obj(value,kind,identifier=None,*,test_parent=None):
     require(isinstance(value,dict) and value['object']==kind,'Wrong canonical object')
-    if kind!='account':require(value['livemode'] is False,'Live objects forbidden')
+    if kind=='subscription_item':
+        require(test_parent is not None and test_parent['object']=='subscription' and test_parent['livemode'] is False and ref(value['subscription'])==test_parent['id'],'Test subscription parent required')
+        require(value.get('livemode',False) is False,'Live objects forbidden')
+    elif kind!='account':require(value['livemode'] is False,'Live objects forbidden')
     if identifier is not None:require(value['id']==identifier,'Canonical identifier mismatch')
     return value
 
@@ -166,7 +169,7 @@ class StripeInitialProvider:
         p=self._price(intent['plan_code']);subid=c['subscription'];invoiceid=c['invoice'];amount=p['unit_amount']
         s=obj(self._get('/v1/subscriptions/'+subid),'subscription',subid)
         require(ref(s['customer'])==intent['customer_id'] and s['currency']=='usd' and s['collection_method']=='charge_automatically' and s['pending_update'] is None and ref(s['latest_invoice'])==invoiceid and s['trial_end'] is None and not s['discounts'] and not s['default_tax_rates'],'Subscription mismatch/adjustment')
-        items=self._list('/v1/subscription_items',{'subscription':subid});require(len(items)==1,'One subscription item required');item=obj(items[0],'subscription_item')
+        items=self._list('/v1/subscription_items',{'subscription':subid});require(len(items)==1,'One subscription item required');item=obj(items[0],'subscription_item',test_parent=s)
         require(ref(item['subscription'])==subid and ref(item['price'])==p['id'] and type(item['quantity']) is int and item['quantity']==1 and not item['discounts'] and not item['tax_rates'],'Subscription item mismatch')
         start,end=number(item['current_period_start']),number(item['current_period_end']);require(0<start<end and number(s['billing_cycle_anchor'])==start,'Initial period/anchor mismatch')
         i=obj(self._get('/v1/invoices/'+invoiceid),'invoice',invoiceid)
