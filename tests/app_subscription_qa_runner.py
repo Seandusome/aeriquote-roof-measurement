@@ -24,7 +24,13 @@ if os.environ.get('QA_ADVANCE_RETRY_METADATA')=='1':
         return value
     provider.retrieve_canonical=advanced
 service=a.configure_initial_subscription_qa(provider,{p:'price_fixture_'+p for p in ['basic','pro','business']},'acct_fictional',lambda:'whsec_FICTIONAL_APP_QA',lambda:1796472060)
-if '--drain' in sys.argv:print(json.dumps(service.recover()))
+if '--consume-fixture' in sys.argv:
+    did=sys.argv[-1]
+    assert did.startswith('qa-fictional-')
+    with a.app.test_request_context('/'):
+        a.session['dealer_id']=did;a.session['account_type']='owner'
+        print(json.dumps([a.consume_property_lookup(did) for _ in range(4)]))
+elif '--drain' in sys.argv:print(json.dumps(service.recover()))
 else:
     from werkzeug.serving import make_server,WSGIRequestHandler
     class Quiet(WSGIRequestHandler):

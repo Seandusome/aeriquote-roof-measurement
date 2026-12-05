@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 from initial_subscription_reconciliation import Reconciler,PaidFacts,initialize,ReviewRequired
 from subscription_webhook_inbox import Inbox,Receipt
 import account_credits
-ROOT=Path('/workspaces/aq-launch-dec5/reconciliation');ROOT.mkdir(parents=True,exist_ok=True)
+ROOT=Path('/workspaces/aq-launch-dec5/application-integration/targeted-transaction');ROOT.mkdir(parents=True,exist_ok=True)
 PG=Path('/usr/lib/postgresql/16/bin');DATA=Path('/workspaces/aq-focused-resume-dec4/postgres-evidence/cluster')
 with socket.socket() as s:s.bind(('127.0.0.1',0));PN=s.getsockname()[1]
 URL=f'postgresql://qa_admin@127.0.0.1:{PN}/postgres?sslmode=require'
@@ -52,8 +52,8 @@ class Tests(unittest.TestCase):
         c=self.factory()
         try:
             self.assertTrue(c.execute('SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()').fetchone()['ssl'])
-            c.execute('''CREATE TABLE dealers(id TEXT PRIMARY KEY,plan_code TEXT,status TEXT,created_at TEXT,dealer_name TEXT,email TEXT)''')
-            c.execute("INSERT INTO dealers VALUES('qa-fictional-business','trial','active','2026-11-01T00:00:00+00:00','Fictional QA','fictional@example.invalid')")
+            c.execute('''CREATE TABLE dealers(id TEXT PRIMARY KEY,plan_code TEXT,status TEXT,created_at TEXT,dealer_name TEXT,email TEXT,lookup_limit INTEGER DEFAULT 3,estimate_limit INTEGER DEFAULT 3)''')
+            c.execute("INSERT INTO dealers(id,plan_code,status,created_at,dealer_name,email) VALUES('qa-fictional-business','trial','active','2026-11-01T00:00:00+00:00','Fictional QA','fictional@example.invalid')")
             c.execute('CREATE TABLE dealer_usage(dealer_id TEXT,property_lookups INTEGER)')
             c.execute("INSERT INTO dealer_usage VALUES('qa-fictional-business',2)")
             c.execute('CREATE TABLE estimates(dealer_id TEXT,payload TEXT)')
@@ -93,7 +93,7 @@ class Tests(unittest.TestCase):
                 if p!='basic':
                     # Independent businesses, never reset an applied account.
                     did='qa-fictional-paid-'+p
-                    self.sql('INSERT INTO dealers VALUES(?,?,?,?,?,?)',(did,'trial','active','2026-11-01T00:00:00+00:00','Fictional','fictional@example.invalid'))
+                    self.sql('INSERT INTO dealers(id,plan_code,status,created_at,dealer_name,email) VALUES(?,?,?,?,?,?)',(did,'trial','active','2026-11-01T00:00:00+00:00','Fictional','fictional@example.invalid'))
                     self.sql('INSERT INTO initial_subscription_bindings VALUES(?,?,?,?,?,?,?,?,?)',(did,'acct_fictional','cus_'+p,'cs_'+p,'sub_'+p,'in_'+p,CATALOG[p],p,AMOUNTS[p]))
                     f=replace(self.facts(p),customer='cus_'+p,checkout='cs_'+p,subscription='sub_'+p,invoice='in_'+p)
                     self.provider.f=f;self.receipt('evt_'+p,'in_'+p)
@@ -186,7 +186,7 @@ if __name__=='__main__':
     try:
         assert subprocess.run(['pgrep','-x','postgres'],capture_output=True).returncode!=0
         run([PG/'pg_ctl','-D',DATA,'-l',ROOT/'postgres.log','-o',f'-c ssl=on -c port={PN} -c listen_addresses=127.0.0.1','-w','start']);started=True
-        result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests))
+        result=unittest.TextTestRunner(verbosity=2).run((unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:],module=sys.modules[__name__]) if len(sys.argv)>1 else unittest.defaultTestLoader.loadTestsFromTestCase(Tests)))
         (ROOT/'results.json').write_text(json.dumps({'success':result.wasSuccessful(),'tests':result.testsRun,'failures':len(result.failures),'errors':len(result.errors),'database':'actual PostgreSQL16.15 over TLS','provider':'fictional injected canonical reader; not Stripe verification'},indent=2))
     finally:
         if started:run([PG/'pg_ctl','-D',DATA,'-m','fast','-w','stop'])

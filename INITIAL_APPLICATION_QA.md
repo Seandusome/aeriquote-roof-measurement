@@ -34,3 +34,5 @@ Actual server restart is tested. A lost provider-create acknowledgement is injec
 - Reconfirm PostgreSQL18.6/full-app deployment integration and tax/refund/dispute/reversal policy before enabling collection. Live payments remain disabled. Upgrades remain deferred and unavailable.
 
 Final source-review correction: mutable retry counters are excluded from immutable purchase identity comparisons. Forced metadata changes during canonical retrieval and concurrent worker processes are separately tested; explicit review holds remain protected.
+
+Quota integration correction: the paid transaction replaces the eligible trial business lookup/estimate caps with the purchased 25/75/200 caps. Full-app profile and existing lookup consumption verify benefits beyond three trial uses while extras and consumed paid usage remain preserved. Two transaction checks are rerun because this SQL update changed.

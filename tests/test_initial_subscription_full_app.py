@@ -43,7 +43,7 @@ class Tests(unittest.TestCase):
     def setUp(self):
         self.did='qa-fictional-'+uuid.uuid4().hex[:12];self.email=self.did+'@example.invalid';self.customer='cus_'+self.did
         salt='fictional';pw=salt+'$'+hashlib.pbkdf2_hmac('sha256',b'Fictional-QA-Only-987!',salt.encode(),200000).hex()
-        sql('INSERT INTO dealers(id,dealer_name,email,password_hash,status,created_at,plan_code) VALUES(%s,%s,%s,%s,%s,%s,%s)',(self.did,'Fictional QA',self.email,pw,'active','2026-11-01T00:00:00+00:00','trial'))
+        sql('INSERT INTO dealers(id,dealer_name,email,password_hash,status,created_at,plan_code,lookup_limit,estimate_limit) VALUES(%s,%s,%s,%s,%s,%s,%s,3,3)',(self.did,'Fictional QA',self.email,pw,'active','2026-11-01T00:00:00+00:00','trial'))
         sql('INSERT INTO initial_checkout_customers VALUES(%s,%s,%s)',(self.did,'acct_fictional',self.customer))
         sql('INSERT INTO account_allowances(dealer_id,lookup_bonus,estimate_bonus) VALUES(%s,17,13)',(self.did,))
         self.client=requests.Session();self.login(self.client,self.email)
@@ -76,7 +76,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.create('pro').status_code,202);self.assertEqual(self.grants(),[])
         x=self.canonical();self.assertEqual(self.webhook(x).status_code,200);self.assertEqual(self.grants(),[])
         drain();self.assertEqual(self.grants()[0]['allowance'],75);self.assertEqual(self.client.get(BASE+'/api/subscriptions/initial',timeout=5).json()['status'],'active')
-        self.assertEqual(sql('SELECT plan_code FROM dealers WHERE id=%s',(self.did,))[0]['plan_code'],'pro')
+        self.assertEqual(sql('SELECT plan_code FROM dealers WHERE id=%s',(self.did,))[0]['plan_code'],'pro');self.assertEqual(self.client.get(BASE+'/api/account/profile',timeout=5).json()['lookup_limit'],75)
     def test_return_redirect_flags_cannot_grant_or_claim(self):
         self.create();t=self.intent();r=self.client.get(BASE+'/subscription/return',params={'intent':t['intent_id'],'success':'true','paid':'true','invoice':'in_fake'},timeout=5)
         self.assertEqual(r.status_code,200);self.assertEqual(self.grants(),[])
@@ -91,7 +91,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.create(payload={'plan':'basic','business_id':'foreign'}).status_code,400)
         self.assertEqual(self.create(headers={**self.headers,'X-AeriQuote-Account':'foreign'}).status_code,409)
         # A different real fictional owner cannot read the first owner's return.
-        foreign='qa-fictional-foreign-'+uuid.uuid4().hex[:8];mail=foreign+'@example.invalid';sql('INSERT INTO dealers(id,dealer_name,email,password_hash,status,created_at,plan_code) VALUES(%s,%s,%s,%s,%s,%s,%s)',(foreign,'Fictional Other',mail,con_pw,'active','2026-11-01','trial'))
+        foreign='qa-fictional-foreign-'+uuid.uuid4().hex[:8];mail=foreign+'@example.invalid';sql('INSERT INTO dealers(id,dealer_name,email,password_hash,status,created_at,plan_code,lookup_limit,estimate_limit) VALUES(%s,%s,%s,%s,%s,%s,%s,3,3)',(foreign,'Fictional Other',mail,con_pw,'active','2026-11-01','trial'))
         with requests.Session() as other:
             self.login(other,mail);self.assertEqual(other.get(BASE+'/subscription/return?intent='+t['intent_id'],timeout=5).status_code,404)
     def test_csrf_origin_unauthenticated_and_disabled_paths(self):
@@ -109,7 +109,7 @@ class Tests(unittest.TestCase):
     def test_webhook_before_binding_then_duplicate_processing(self):
         self.create('business');x=self.canonical();event='evt_'+uuid.uuid4().hex
         self.assertEqual(self.webhook(x,event).status_code,200);self.assertEqual(self.webhook(x,event).status_code,200)
-        drain();drain();self.assertEqual(len(self.grants()),1);self.assertEqual(self.grants()[0]['allowance'],200)
+        drain();drain();self.assertEqual(len(self.grants()),1);self.assertEqual(self.grants()[0]['allowance'],200);self.assertEqual(self.client.get(BASE+'/api/account/profile',timeout=5).json()['estimate_limit'],200)
     def test_unpaid_authentication_then_success_no_new_checkout(self):
         self.create();old=self.intent();x=self.canonical(paid=False);self.webhook(x);drain();self.assertEqual(self.grants(),[])
         x=self.canonical(paid=True);drain();self.assertEqual(self.grants()[0]['allowance'],25);self.assertEqual(self.intent()['checkout_id'],old['checkout_id'])
@@ -159,6 +159,19 @@ class Tests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=3) as pool:list(pool.map(lambda _:drain(),range(3)))
         drain();self.assertEqual(len(self.grants()),1)
         self.assertNotEqual(self.intent()['status'],'review')
+
+    def test_trial_caps_are_replaced_atomically_and_four_lookups_use_no_extras(self):
+        before=self.client.get(BASE+'/api/account/profile',timeout=5).json()
+        self.assertEqual((before['lookup_limit'],before['estimate_limit']),(3,3))
+        self.create();self.assertEqual(self.client.get(BASE+'/api/account/profile',timeout=5).json()['lookup_limit'],3)
+        x=self.canonical();self.webhook(x);drain()
+        after=self.client.get(BASE+'/api/account/profile',timeout=5).json()
+        self.assertEqual((after['lookup_limit'],after['estimate_limit']),(25,25))
+        self.assertEqual(after['subscription_usage']['limit'],25)
+        result=run(['python3',RUNNER,'--consume-fixture',self.did],env=ENV,cwd=R)
+        self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1]),[[True,n,25] for n in range(1,5)])
+        self.assertEqual(self.client.get(BASE+'/api/account/profile',timeout=5).json()['subscription_usage']['lookups'],4)
+        drain();self.assertEqual(self.client.get(BASE+'/api/account/profile',timeout=5).json()['subscription_usage']['lookups'],4)
 
     def test_upgrades_and_changing_pending_plan_unavailable(self):
         self.create();self.assertEqual(self.create('pro').status_code,409)

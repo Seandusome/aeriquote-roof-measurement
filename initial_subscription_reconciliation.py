@@ -185,7 +185,7 @@ class Reconciler:
                     VALUES(?,?,?,'stripe_verified_initial')''',(binding['business_id'],iso(facts.anchor),iso(facts.period_start)))
                 con.execute('''INSERT INTO account_subscription_usage(dealer_id,period_start,lookups,estimates)
                     VALUES(?,?,0,0)''',(binding['business_id'],iso(facts.period_start)))
-                con.execute('UPDATE dealers SET plan_code=? WHERE id=?',(binding['plan_code'],binding['business_id']))
+                con.execute('UPDATE dealers SET plan_code=?,lookup_limit=?,estimate_limit=? WHERE id=?',(binding['plan_code'],allowance,allowance,binding['business_id']))
             con.execute('''INSERT INTO initial_subscription_results(account_scope,event_id,status,attempts)
                 VALUES(?,?,'done',1) ON CONFLICT(account_scope,event_id) DO UPDATE SET
                 status='done',attempts=initial_subscription_results.attempts+1''',(scope,event))
