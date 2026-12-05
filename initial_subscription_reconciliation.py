@@ -209,7 +209,7 @@ class Reconciler:
         try:
             rows = con.execute('''SELECT i.account_scope,i.event_id FROM initial_subscription_inbox i
                 LEFT JOIN initial_subscription_results r ON r.account_scope=i.account_scope AND r.event_id=i.event_id
-                WHERE r.status IS NULL OR r.status='pending' ORDER BY i.received_at,i.event_id LIMIT ?''',(limit,)).fetchall()
+                WHERE r.status IS NULL OR r.status='pending' ORDER BY COALESCE(r.attempts,0),i.received_at,i.event_id LIMIT ?''',(limit,)).fetchall()
         finally:
             con.close()
         return [self.process(row['account_scope'],row['event_id']) for row in rows]

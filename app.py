@@ -69,6 +69,7 @@ class DBCompat:
             return self.con.execute(sql, params)
         return self.con.execute(sql, params)
     def commit(self): return self.con.commit()
+    def rollback(self): return self.con.rollback()
     def close(self): return self.con.close()
 
 _ESTIMATE_SCHEMA_LOCK = threading.Lock()
@@ -4722,9 +4723,20 @@ def reset_trial_usage_for_v1196_testing_once():
 
 reset_trial_usage_for_v1196_testing_once()
 
+# Explicit local fixture installation only. No default provider or billing activation.
+def configure_initial_subscription_qa(provider,catalog,scope,secret,clock):
+    from initial_subscription_application import install
+    host=conninfo_to_dict(DATABASE_URL).get('host') if DATABASE_URL else None
+    if os.environ.get('AERIQUOTE_INITIAL_SUBSCRIPTION_QA')!='1' or host!='127.0.0.1':
+        raise RuntimeError('Initial subscriptions require an isolated loopback QA database')
+    return install(app,estimate_db,lambda: session.get('dealer_id') if is_dealer_owner() else None,
+                   provider,catalog,scope,secret,clock)
+
 @app.before_request
 def require_dealer_login():
     path=(request.path or "").rstrip("/") or "/"
+    from initial_subscription_application import is_public_hook
+    if is_public_hook(app,path):return None
     if path in {"/site","/favicon.ico","/pricing","/pricing.html","/trial-signup.html","/roofer-setup.html","/dealer-login","/forgot-password","/reset-password","/setup-dealer","/health","/healthz","/api/admin/create-dealer","/api/public/signup","/api/public/support","/api/public/support/config","/api/public/support/inbound"} or path.startswith("/static/") or path.startswith("/site/"):return None
     if not session.get("dealer_id"):
         if request.path.startswith("/api/") or request.is_json:return jsonify(error="Dealer login required"),401
