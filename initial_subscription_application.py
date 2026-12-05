@@ -87,7 +87,29 @@ class ApplicationService:
         except Exception:
             con.rollback();raise
         finally:con.close()
-        return self.ensure_checkout(business)
+        return self._run_provider(business,lambda:self.ensure_checkout(business))
+    def _run_provider(self,business,operation):
+        snapshot=self.intent(business)
+        try:return operation()
+        except PaymentPending:raise
+        except Exception as error:
+            from stripe_initial_provider import TransientProviderError
+            transient=isinstance(error,(TransientProviderError,TimeoutError,ConnectionError))
+            con=self.db()
+            try:
+                lock_account(con,business)
+                current=con.execute('SELECT * FROM initial_checkout_intents WHERE business_id=?',(business,)).fetchone()
+                if current and snapshot and self.same_purchase(current,snapshot) and current['checkout_id']==snapshot['checkout_id']:
+                    attempts=current['attempts']+1 if transient else current['attempts']
+                    review=not transient or attempts>=5 or current['status']=='review'
+                    con.execute('UPDATE initial_checkout_intents SET attempts=?,status=? WHERE business_id=?',(attempts,'review' if review else current['status'],business));con.commit()
+                else:review=False
+            except Exception:
+                con.rollback();raise
+            finally:con.close()
+            if review:raise ReviewRequired('Provider processing requires review') from error
+            raise
+
     def intent(self,business):
         con=self.db()
         try:
@@ -110,6 +132,7 @@ class ApplicationService:
 
     def ensure_checkout(self,business):
         intent=self.intent(business)
+        if intent['status']=='review':raise ReviewRequired('Checkout requires review')
         if intent['checkout_id']:return intent
         # Persist intent first; use its stable key for ALL provider retries.
         checkout=self.provider.create_checkout(intent,idempotency_key=intent['intent_id'])
@@ -155,17 +178,8 @@ class ApplicationService:
         finally:con.close()
         outcomes=[]
         for row in rows:
-            con=self.db()
-            try:
-                con.execute('UPDATE initial_checkout_intents SET attempts=attempts+1 WHERE business_id=?',(row['business_id'],));con.commit()
-            finally:con.close()
-            try:outcomes.append(self.bind(row['business_id']))
-            except (ReviewRequired,ValueError):
-                con=self.db()
-                try:
-                    con.execute("UPDATE initial_checkout_intents SET status='review' WHERE business_id=?",(row['business_id'],));con.commit()
-                finally:con.close()
-                outcomes.append('review')
+            try:outcomes.append(self._run_provider(row['business_id'],lambda:self.bind(row['business_id'])))
+            except (ReviewRequired,ValueError):outcomes.append('review')
             except Exception:outcomes.append('pending')
         return {'checkouts':outcomes,'events':self.worker.recover()}
 

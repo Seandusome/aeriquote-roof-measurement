@@ -81,7 +81,7 @@ class Tests(unittest.TestCase):
     def test_provider_error_propagates_for_durable_retry(self):
         self.fail_path='/v1/invoices/in_aqi_adapter'
         import stripe
-        with self.assertRaises(stripe.APIError):self.facts()
+        with self.assertRaises(TransientProviderError):self.facts()
         self.fail_path=None;self.assertEqual(self.facts().amount_paid,2900)
     def test_missing_fields_live_objects_and_latest_price_rejected(self):
         original=deepcopy(self.raw)

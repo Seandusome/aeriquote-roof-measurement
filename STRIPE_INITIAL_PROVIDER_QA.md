@@ -32,3 +32,7 @@ For one initial sandbox E2E, reuse a disposable customer and three existing appr
 - https://docs.stripe.com/keys/restricted-api-keys
 - https://docs.stripe.com/cli/listen
 - Installed official SDK17.1.0 source: default API version, raw_request/StripeResponse, typed request/object definitions and Account.instance_url self-account endpoint /v1/account.
+
+
+## Ordinary Billing correction Dec5
+Managed Payments explicitly disabled per Checkout request; card-only restriction retained. No account-wide setting change. SDK permanent4xx errors become ReviewRequired; network/409/429/5xx failures become TransientProviderError. Application persists up to five transient failures before review; pending authentication is not a failure. Review blocks manual creation and automatic recovery; a newer bound Checkout is protected from stale failure bookkeeping. Six focused mocked/SQLite checks passed; actual sandbox payment remains pending. Old rejected request must not be reused with changed parameters.

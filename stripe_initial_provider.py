@@ -14,6 +14,7 @@ SDK_VERSION='17.1.0'
 MOCK_KEY='sk_test_AERIQUOTE_MOCK_NOT_VALID'
 
 class AccessPaused(RuntimeError):pass
+class TransientProviderError(RuntimeError):pass
 
 
 def ref(value,prefix=None):
@@ -53,7 +54,12 @@ class StripeSdkTransport:
         if method=='post' and not self.mock_only and self.allow_writes is not True:raise AccessPaused('Stripe writes remain paused')
         args=dict(params or {})
         if idempotency_key:args['idempotency_key']=idempotency_key
-        response=self.client.raw_request(method,path,**args)
+        import stripe
+        try:response=self.client.raw_request(method,path,**args)
+        except stripe.StripeError as e:
+            if isinstance(e,stripe.APIConnectionError) or getattr(e,'http_status',None) in (409,429) or (getattr(e,'http_status',0) or 0)>=500:
+                raise TransientProviderError('Temporary provider failure') from e
+            raise ReviewRequired('Provider configuration requires review') from e
         version=response.headers.get('stripe-version',response.headers.get('Stripe-Version'))
         if version is not None and version!=API_VERSION:raise ReviewRequired('Provider version mismatch')
         return deepcopy(response.data)
@@ -132,7 +138,7 @@ class StripeInitialProvider:
         try:
             require(idempotency_key==intent['intent_id'] and intent['account_scope']==self.scope and self.catalog[intent['plan_code']]==intent['price_id'] and number(intent['approved_total'])==PRICE_CENTS[intent['plan_code']],'Server checkout intent mismatch')
             self._account();self._customer(intent['customer_id']);p=self._price(intent['plan_code'])
-            params=dict(mode='subscription',customer=intent['customer_id'],client_reference_id=intent['intent_id'],line_items=[{'price':p['id'],'quantity':1}],currency='usd',allowed_payment_method_types=['card'],allow_promotion_codes=False,adaptive_pricing={'enabled':False},automatic_tax={'enabled':False},subscription_data={'metadata':{'aq_intent':intent['intent_id'],'aq_business':intent['business_id']},'default_tax_rates':[]},metadata={'aq_intent':intent['intent_id'],'aq_business':intent['business_id']},success_url=self.success_url,cancel_url=self.cancel_url)
+            params=dict(mode='subscription',customer=intent['customer_id'],client_reference_id=intent['intent_id'],line_items=[{'price':p['id'],'quantity':1}],currency='usd',allowed_payment_method_types=['card'],managed_payments={'enabled':False},allow_promotion_codes=False,adaptive_pricing={'enabled':False},automatic_tax={'enabled':False},subscription_data={'metadata':{'aq_intent':intent['intent_id'],'aq_business':intent['business_id']},'default_tax_rates':[]},metadata={'aq_intent':intent['intent_id'],'aq_business':intent['business_id']},success_url=self.success_url,cancel_url=self.cancel_url)
             # Recover a previously created Session before any POST retry, even
             # after Stripe can prune its idempotency key (24h documented minimum).
             sessions=self._list('/v1/checkout/sessions',{'customer':intent['customer_id']})
