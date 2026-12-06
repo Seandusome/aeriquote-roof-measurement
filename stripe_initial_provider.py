@@ -4,7 +4,7 @@ No environment credential discovery. Network AND writes default OFF. Tests injec
 SDK HTTP responses; no real Stripe result or account compatibility is implied.
 """
 from copy import deepcopy
-from urllib.parse import quote,urlsplit
+from urllib.parse import quote,urlsplit,urlunsplit,parse_qsl,urlencode
 import re,time,json,hashlib
 from initial_subscription_reconciliation import PRICE_CENTS,ReviewRequired,PaymentPending
 from stripe_fixture_boundary import require,number
@@ -41,19 +41,22 @@ class StripeSdkTransport:
     key. Real transport cannot perform even reads unless allow_network is approved.
     No method exists here to pay/confirm/update a subscription or invoice.
     """
-    def __init__(self,api_key,*,http_client=None,allow_network=False,allow_writes=False):
+    def __init__(self,api_key,*,http_client=None,allow_network=False,allow_writes=False,allow_customer_creation=False):
         import stripe
         if stripe.VERSION!=SDK_VERSION:raise ValueError('Pinned SDK required')
         if not isinstance(api_key,str) or not api_key.startswith(('sk_test_','rk_test_')):raise ValueError('Sandbox key required')
         self.mock_only=bool(http_client is not None and getattr(http_client,'mock_transport',False) is True)
         if self.mock_only and api_key!=MOCK_KEY:raise ValueError('Mock transport requires invalid sentinel key')
         self.allow_network,self.allow_writes=allow_network,allow_writes
+        self.allow_customer_creation=allow_customer_creation
         self.client=stripe.StripeClient(api_key,stripe_version=API_VERSION,http_client=http_client,
             verify_ssl_certs=True,max_network_retries=0)
     def request(self,method,path,params=None,*,idempotency_key=None):
         method=method.lower()
         if not self.mock_only and self.allow_network is not True:raise AccessPaused('Stripe access remains paused')
-        if method not in ('get','post') or (method=='post' and path!='/v1/checkout/sessions'):raise AccessPaused('Unsupported Stripe operation')
+        allowed_posts={'/v1/checkout/sessions'}
+        if self.allow_customer_creation is True:allowed_posts.add('/v1/customers')
+        if method not in ('get','post') or (method=='post' and path not in allowed_posts):raise AccessPaused('Unsupported Stripe operation')
         if method=='post' and not self.mock_only and self.allow_writes is not True:raise AccessPaused('Stripe writes remain paused')
         args=dict(params or {})
         if idempotency_key:args['idempotency_key']=idempotency_key
@@ -137,11 +140,26 @@ class StripeInitialProvider:
         require(len(lines)==1,'One Checkout item required');line=lines[0]
         require(ref(line['price'])==price['id'] and type(line['quantity']) is int and line['quantity']==1 and line['currency']=='usd' and all(number(line[k])==price['unit_amount'] for k in ['amount_subtotal','amount_total']) and number(line['amount_tax'])==number(line['amount_discount'])==0,'Checkout item mismatch')
         return dict(object='checkout.session',id=c['id'],livemode=False,account_scope=self.scope,customer=intent['customer_id'],client_reference_id=intent['intent_id'],mode='subscription',price=price['id'],currency='usd',amount_total=c['amount_total'],status=c['status'],payment_status=c['payment_status'],subscription=ref(c['subscription'],'sub_') if c['subscription'] else None,invoice=ref(c['invoice'],'in_') if c['invoice'] else None,url=c.get('url'))
+    def create_customer(self,business,*,idempotency_key):
+        require(isinstance(business,str) and 0<len(business)<=200,'Business reference required')
+        require(idempotency_key=='aq_customer_'+business,'Stable customer request required')
+        self._account()
+        params={'metadata':{'aq_business':business,'aq_request':idempotency_key}}
+        fingerprint=hashlib.sha256(json.dumps([self.scope,params],sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        self.creation_guard.reserve(idempotency_key,fingerprint)
+        c=obj(self.transport.request('post','/v1/customers',params,idempotency_key=idempotency_key),'customer')
+        ref(c['id'],'cus_')
+        require(c.get('deleted',False) is False and c.get('metadata')==params['metadata'],'Customer creation binding mismatch')
+        return {'id':c['id'],'account_scope':self.scope,'business_id':business,'livemode':False}
+
     def create_checkout(self,intent,*,idempotency_key):
         try:
             require(idempotency_key==intent['intent_id'] and intent['account_scope']==self.scope and self.catalog[intent['plan_code']]==intent['price_id'] and number(intent['approved_total'])==PRICE_CENTS[intent['plan_code']],'Server checkout intent mismatch')
             self._account();self._customer(intent['customer_id']);p=self._price(intent['plan_code'])
-            params=dict(mode='subscription',customer=intent['customer_id'],client_reference_id=intent['intent_id'],line_items=[{'price':p['id'],'quantity':1}],currency='usd',allowed_payment_method_types=['card'],managed_payments={'enabled':False},allow_promotion_codes=False,adaptive_pricing={'enabled':False},automatic_tax={'enabled':False},subscription_data={'metadata':{'aq_intent':intent['intent_id'],'aq_business':intent['business_id']},'default_tax_rates':[]},metadata={'aq_intent':intent['intent_id'],'aq_business':intent['business_id']},success_url=self.success_url,cancel_url=self.cancel_url)
+            parts=urlsplit(self.success_url)
+            query=[(k,v) for k,v in parse_qsl(parts.query,keep_blank_values=True) if k!='intent']
+            success_url=urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(query+[('intent',intent['intent_id'])]),parts.fragment))
+            params=dict(mode='subscription',customer=intent['customer_id'],client_reference_id=intent['intent_id'],line_items=[{'price':p['id'],'quantity':1}],currency='usd',allowed_payment_method_types=['card'],managed_payments={'enabled':False},allow_promotion_codes=False,adaptive_pricing={'enabled':False},automatic_tax={'enabled':False},subscription_data={'metadata':{'aq_intent':intent['intent_id'],'aq_business':intent['business_id']},'default_tax_rates':[]},metadata={'aq_intent':intent['intent_id'],'aq_business':intent['business_id']},success_url=success_url,cancel_url=self.cancel_url)
             # Recover a previously created Session before any POST retry, even
             # after Stripe can prune its idempotency key (24h documented minimum).
             sessions=self._list('/v1/checkout/sessions',{'customer':intent['customer_id']})

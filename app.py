@@ -53,6 +53,8 @@ if AERIAL_PROVIDER not in {"google", "mapbox"}:
 # - Render production uses PostgreSQL whenever DATABASE_URL is present.
 # - Local development falls back to SQLite.
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+from sandbox_customer_journey import managed_factory
+_MANAGED_CUSTOMER_DB = managed_factory()
 ESTIMATE_DB = os.environ.get("ESTIMATE_DB_PATH", os.path.join(os.path.dirname(__file__), "aeriquote_estimates.db"))
 
 from database_readiness import register_readiness
@@ -76,6 +78,7 @@ _ESTIMATE_SCHEMA_LOCK = threading.Lock()
 _ESTIMATE_SCHEMA_READY = set()
 
 def estimate_db():
+    if _MANAGED_CUSTOMER_DB is not None:return _MANAGED_CUSTOMER_DB()
     if DATABASE_URL:
         if psycopg is None:
             raise RuntimeError("DATABASE_URL is configured but psycopg is not installed. Add psycopg[binary] to requirements.txt.")
@@ -4729,7 +4732,8 @@ def reset_trial_usage_for_v1196_testing_once():
         con.commit()
     finally:con.close()
 
-reset_trial_usage_for_v1196_testing_once()
+if _MANAGED_CUSTOMER_DB is None:
+    reset_trial_usage_for_v1196_testing_once()
 
 # Explicit local fixture installation only. No default provider or billing activation.
 def configure_initial_subscription_qa(provider,catalog,scope,secret,clock):

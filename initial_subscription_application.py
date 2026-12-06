@@ -187,14 +187,15 @@ class ApplicationService:
 def is_public_hook(app,path):return bool(app.extensions.get('initial_subscription_qa') and path==HOOK)
 
 
-def install(app,db,owner_context,provider,catalog,scope,secret,clock,*,allow_sandbox=False):
+def install(app,db,owner_context,provider,catalog,scope,secret,clock,*,allow_sandbox=False,customer_setup=None,checkout_handoff=False,register_hook=True):
     if provider.fixture_only is not True:
         from stripe_initial_provider import StripeInitialProvider
         if not (allow_sandbox is True and isinstance(provider,StripeInitialProvider) and provider.transport.allow_network is True and provider.scope==scope):
             raise ValueError('Actual sandbox provider remains disabled')
     service=ApplicationService(db,provider,catalog,scope,clock)
     app.extensions['initial_subscription_qa']=service
-    register_test_intake(app,Inbox(db),scope=scope,signing_secret=secret,enabled=True,path=HOOK)
+    if register_hook:
+        register_test_intake(app,Inbox(db),scope=scope,signing_secret=secret,enabled=True,path=HOOK)
     def owner():
         did=owner_context()
         return str(did) if did else None
@@ -217,8 +218,20 @@ def install(app,db,owner_context,provider,catalog,scope,secret,clock,*,allow_san
         payload=request.get_json(silent=True)
         if not isinstance(payload,dict) or set(payload)!={'plan'}:return reply({'error':'Only an approved plan may be submitted'},400)
         try:
+            if payload['plan'] not in PRICE_CENTS:raise ReviewRequired('Approved plan required')
+            if customer_setup is not None:customer_setup.ensure(did)
             current=service.create(did,payload['plan'])
-            return reply({'intent':current['intent_id'],'status':current['status'],'fixture_only':True},202)
+            body={'intent':current['intent_id'],'status':service.status(did),'fixture_only':provider.fixture_only}
+            if checkout_handoff and body['status']!='active':
+                checkout=provider.retrieve_checkout(current['checkout_id'])
+                service._check_checkout(current,checkout)
+                if checkout.get('status')=='open':
+                    from urllib.parse import urlsplit
+                    url=checkout.get('url') or '';parts=urlsplit(url)
+                    if parts.scheme!='https' or parts.hostname!='checkout.stripe.com' or parts.username or parts.password or parts.port not in (None,443):
+                        raise ReviewRequired('Trusted Checkout handoff unavailable')
+                    body['checkout_url']=url
+            return reply(body,202)
         except (ReviewRequired,ValueError,KeyError):return reply({'error':'Checkout requires review; upgrades unavailable'},409)
         except Exception:return reply({'status':'pending','message':'Saved. Retry this checkout; do not pay again.'},202)
     @app.get('/subscription/return')
