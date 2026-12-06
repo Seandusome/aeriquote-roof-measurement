@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: aeriquote-sandbox-billing-receiver
+    runtime: python
+    repo: https://github.com/Seandusome/aeriquote-roof-measurement
+    branch: review/sandbox-billing-54621b8
+    region: ohio
+    plan: 0.5c-512mb
+    numInstances: 1
+    autoDeployTrigger: off
+    maxShutdownDelaySeconds: 60
+    buildCommand: pip install -r requirements-sandbox-billing.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 20 --access-logfile - --error-logfile - 'sandbox_billing_service:create_app()'
+    healthCheckPath: /healthz
+    renderSubdomainPolicy: enabled
+  - type: worker
+    name: aeriquote-sandbox-billing-worker
+    runtime: python
+    repo: https://github.com/Seandusome/aeriquote-roof-measurement
+    branch: review/sandbox-billing-54621b8
+    region: ohio
+    plan: 0.5c-512mb
+    numInstances: 1
+    autoDeployTrigger: off
+    maxShutdownDelaySeconds: 60
+    buildCommand: pip install -r requirements-sandbox-billing.txt
+    startCommand: python sandbox_billing_service.py worker
