@@ -57,7 +57,7 @@ def managed_factory(env=None):
         identity=lambda x:(x.get('host'),x.get('port','5432'),x.get('dbname'))
         if identity(a)!=identity(b):raise ValueError('Different authorities')
         if a.get('host') not in ('dpg-dcasjne7bikc73dkim3g-a','dpg-dcasjne7bikc73dkim3g-a.ohio-postgres.render.com') or a.get('dbname')!='aeriquote_sandbox_billing_db' or cfg['schema']!='aq_sandbox_billing':raise ValueError('Dedicated sandbox required')
-        if not b.get('user') or b.get('user')==a.get('user'):raise ValueError('Separate web role required')
+        if b.get('user')!='aq_sandbox_customer_web' or b.get('user')==a.get('user'):raise ValueError('Restricted web role required')
         if env.get('AERIQUOTE_STRIPE_SANDBOX_ACCOUNT')!=ACCOUNT:raise ValueError()
         return database_factory(dict(cfg,url=web))
     except Exception:raise ConfigurationError('Customer and billing authority configuration rejected') from None

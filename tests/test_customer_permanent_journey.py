@@ -34,7 +34,24 @@ class Connection:
     def commit(self):self.raw.commit()
     def rollback(self):self.raw.rollback()
     def close(self):self.raw.close()
-def db():return Connection()
+PG_URL=os.environ.get('AQ_CUSTOMER_QA_PG_URL')
+class PGConnection:
+    postgres=True
+    def __init__(self,web=False):
+        import psycopg
+        from psycopg.conninfo import conninfo_to_dict
+        from psycopg.rows import dict_row
+        options=conninfo_to_dict(PG_URL)
+        assert options.get('host')=='127.0.0.1' and options.get('dbname')=='aq_customer_dec6', 'New local QA database only'
+        if web:options['user']='aq_sandbox_customer_web'
+        self.raw=psycopg.connect(**options,sslmode='require',row_factory=dict_row)
+        self.raw.execute('SET search_path TO aq_sandbox_billing, pg_catalog');self.raw.commit()
+    def execute(self,s,p=()):return self.raw.execute(s.replace('?', '%s'),p)
+    def commit(self):self.raw.commit()
+    def rollback(self):self.raw.rollback()
+    def close(self):self.raw.close()
+def db():return PGConnection() if PG_URL else Connection()
+def webdb():return PGConnection(web=True) if PG_URL else Connection()
 class FictionalProvider(FixtureProvider):
     def __init__(self,db):super().__init__(db);self.customers={};self.customer_posts=0;self.lose=False;self.bad_url=False
     def create_customer(self,business,*,idempotency_key):
@@ -67,17 +84,24 @@ class FictionalProvider(FixtureProvider):
 class Journey(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if PG_URL:
+            customer.DATABASE_URL=PG_URL
+            con=db();con.execute('CREATE SCHEMA IF NOT EXISTS aq_sandbox_billing');con.commit()
+            customer._initialize_estimate_schema(con);con.commit();con.close()
         con=db();initialize(con);grants_init(con);FixtureProvider.initialize(con);StripeCreationGuard.initialize(con);con.commit();con.close();Inbox(db).initialize();jobs_init(db)
-        customer._MANAGED_CUSTOMER_DB=db
+        if PG_URL:
+            con=db();con.execute('CREATE ROLE aq_sandbox_customer_web LOGIN');con.execute((Path(__file__).resolve().parents[1]/'docs/customer_web_role_grants.sql').read_text());con.commit();con.close()
+        customer._MANAGED_CUSTOMER_DB=webdb
         customer.app.config.update(TESTING=True,SECRET_KEY='fictional-isolated-session')
         cls.provider=FictionalProvider(db)
-        cls.service=install(customer.app,db,lambda:customer.session.get('dealer_id') if customer.is_dealer_owner() else None,cls.provider,CAT,SCOPE,SECRET,lambda:NOW,customer_setup=CustomerSetup(db,cls.provider,SCOPE),checkout_handoff=True,register_hook=False)
+        cls.service=install(customer.app,webdb,lambda:customer.session.get('dealer_id') if customer.is_dealer_owner() else None,cls.provider,CAT,SCOPE,SECRET,lambda:NOW,customer_setup=CustomerSetup(webdb,cls.provider,SCOPE),checkout_handoff=True,register_hook=False)
+        cls.worker_service=ApplicationService(db,cls.provider,CAT,SCOPE,lambda:NOW)
         cls.client=lambda _:Client(dispatch(customer.app,receiver(db,lambda:SECRET)),Response)
     def signup(self):
         c=self.client();email='fictional-'+os.urandom(6).hex()+'@example.invalid'
         r=c.post('/api/public/signup',json=dict(name='Fictional Owner',company='Fictional Roof QA',email=email,password='FICTIONAL-LOCAL-ONLY'))
         self.assertEqual(r.status_code,200,r.text)
-        did=c.get('/api/account/profile').json['id'];return c,did
+        profile=c.get('/api/account/profile');self.assertEqual(profile.status_code,200,profile.text);did=profile.json['id'];return c,did
     def checkout(self,c,plan='basic'):
         token=c.get('/api/subscriptions/initial').json['csrf']
         return c.post('/api/subscriptions/initial',json={'plan':plan},headers={'Origin':'http://localhost','X-CSRF-Token':token})
@@ -94,7 +118,7 @@ class Journey(unittest.TestCase):
         self.assertEqual(c.get('/api/account/profile').json['plan_code'],'trial')
         invoice=self.provider.settle_fictionally(intent)
         self.assertEqual(self.signed(c,invoice).status_code,200)
-        worker=Worker(db,self.service,clock=lambda:NOW)
+        worker=Worker(db,self.worker_service,clock=lambda:NOW)
         for _ in range(6):worker.seed();worker.run_one()
         profile=c.get('/api/account/profile').json
         self.assertEqual(profile['plan_code'],'basic',profile)
@@ -103,13 +127,31 @@ class Journey(unittest.TestCase):
         self.assertEqual(profile['balance_summary']['estimates_remaining'],25)
         with customer.app.test_request_context('/'):
             customer.session.update(dealer_id=did,account_type='owner')
-            self.assertTrue(customer.consume_property_lookup(did)[0])
+            con=db()
+            from account_credits import lock_account
+            try:
+                lock_account(con,did)
+                self.assertTrue(customer.consume_property_lookup(did,connection=con)[0]);con.commit()
+            finally:con.close()
         self.assertEqual(c.get('/api/account/profile').json['balance_summary']['measurements_remaining'],24)
         self.assertEqual(self.signed(c,invoice).status_code,200)
         for _ in range(3):worker.seed();worker.run_one()
         con=db();self.assertEqual(con.execute('SELECT count(*) AS n FROM initial_subscription_grants WHERE business_id=?',(did,)).fetchone()['n'],1);con.close()
         self.assertEqual(c.get('/api/account/profile').json['balance_summary']['measurements_remaining'],24)
         self.assertEqual(self.checkout(c,'pro').status_code,409)
+    def test_login_resume_same_business(self):
+        c,did=self.signup();email=c.get('/api/account/profile').json['email']
+        c.get('/logout');self.assertEqual(c.get('/api/account/profile').status_code,401)
+        r=c.post('/dealer-login',data={'email':email,'password':'FICTIONAL-LOCAL-ONLY'})
+        self.assertEqual(r.status_code,302,r.text);self.assertEqual(r.headers['Location'],'/sandbox/customer')
+        self.assertEqual(c.get('/api/account/profile').json['id'],did)
+    def test_private_pilot_gate_preserves_receiver_route(self):
+        import base64
+        c=Client(dispatch(customer.app,receiver(db,lambda:SECRET),pilot_token='fictional-local-access'),Response)
+        self.assertEqual(c.get('/sandbox/customer').status_code,401)
+        header='Basic '+base64.b64encode(b'qa:fictional-local-access').decode()
+        self.assertEqual(c.get('/sandbox/customer',headers={'Authorization':header}).status_code,200)
+        self.assertEqual(c.get('/healthz').status_code,200)
     def test_customer_retry_after_lost_ack(self):
         c,did=self.signup();before=self.provider.customer_posts;self.provider.lose=True
         self.assertEqual(self.checkout(c).json['status'],'pending')
@@ -129,9 +171,24 @@ class Journey(unittest.TestCase):
         try:
             r=self.checkout(c);self.assertEqual(r.status_code,409);self.assertNotIn('checkout_url',r.json)
         finally:self.provider.bad_url=False
+    @unittest.skipUnless(PG_URL,'PostgreSQL privilege coverage only')
+    def test_restricted_web_role_cannot_apply_grants_or_change_plans(self):
+        import psycopg
+        con=webdb()
+        try:
+            for sql in ["UPDATE dealers SET plan_code='business'",'INSERT INTO initial_subscription_grants DEFAULT VALUES','DELETE FROM initial_checkout_customers','CREATE TABLE forbidden_qa (id int)']:
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege):con.execute(sql)
+                con.rollback()
+        finally:con.close()
     def test_configuration_default_off_and_wrong_authority(self):
         self.assertIsNone(managed_factory({}))
-        env=dict(AERIQUOTE_SANDBOX_CUSTOMER_APP='true',AERIQUOTE_SANDBOX_BILLING_ENABLED='true',AERIQUOTE_STRIPE_SANDBOX_ACCOUNT=ACCOUNT,AERIQUOTE_SANDBOX_SCHEMA='aq_sandbox_billing',AERIQUOTE_SANDBOX_PRICE_CATALOG=json.dumps(CAT),AERIQUOTE_SANDBOX_DATABASE_URL='postgresql://receiver:fictional@dpg-dcasjne7bikc73dkim3g-a/aeriquote_sandbox_billing_db',AERIQUOTE_SANDBOX_WEB_DATABASE_URL='postgresql://web:fictional@different.invalid/other')
+        env=dict(AERIQUOTE_SANDBOX_CUSTOMER_APP='true',AERIQUOTE_SANDBOX_BILLING_ENABLED='true',AERIQUOTE_STRIPE_SANDBOX_ACCOUNT=ACCOUNT,AERIQUOTE_SANDBOX_SCHEMA='aq_sandbox_billing',AERIQUOTE_SANDBOX_PRICE_CATALOG=json.dumps({p:'price_fictional'+p for p in CAT}),AERIQUOTE_SANDBOX_DATABASE_URL='postgresql://receiver:fictional@dpg-dcasjne7bikc73dkim3g-a/aeriquote_sandbox_billing_db',AERIQUOTE_SANDBOX_WEB_DATABASE_URL='postgresql://web:fictional@different.invalid/other')
+        with self.assertRaises(ValueError):managed_factory(env)
+        env['AERIQUOTE_SANDBOX_WEB_DATABASE_URL']='postgresql://aq_sandbox_customer_web:fictional@dpg-dcasjne7bikc73dkim3g-a/aeriquote_sandbox_billing_db'
+        from unittest.mock import patch
+        sentinel=object()
+        with patch('sandbox_customer_journey.database_factory',return_value=sentinel):self.assertIs(managed_factory(env),sentinel)
+        env['AERIQUOTE_SANDBOX_WEB_DATABASE_URL']=env['AERIQUOTE_SANDBOX_WEB_DATABASE_URL'].replace('aq_sandbox_customer_web:','worker:')
         with self.assertRaises(ValueError):managed_factory(env)
 
 if __name__=='__main__':unittest.main(verbosity=2)

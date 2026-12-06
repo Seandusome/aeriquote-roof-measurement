@@ -12,6 +12,7 @@ GRANT SELECT ON aq_sandbox_billing.dealers,
  aq_sandbox_billing.initial_checkout_intents, aq_sandbox_billing.initial_subscription_grants,
  aq_sandbox_billing.initial_subscription_bindings,
  aq_sandbox_billing.stripe_initial_creation_requests TO aq_sandbox_customer_web;
+GRANT SELECT,INSERT,UPDATE,DELETE ON aq_sandbox_billing.auth_request_limits TO aq_sandbox_customer_web;
 GRANT INSERT(id,dealer_name,email,password_hash,state,status,lookup_limit,estimate_limit,created_at,plan_code,industry)
  ON aq_sandbox_billing.dealers TO aq_sandbox_customer_web;
 GRANT UPDATE(dealer_name) ON aq_sandbox_billing.dealers TO aq_sandbox_customer_web;
