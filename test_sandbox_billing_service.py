@@ -11,7 +11,7 @@ class Crash(BaseException): pass
 class Focused(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.cfg=dict(url=os.environ['QA_LOCAL_PG_URL'],schema='aq_sandbox_worker_final2_dec6',
+        cls.cfg=dict(url=os.environ['QA_LOCAL_PG_URL'],schema='aq_sandbox_worker_wait_fixed_dec6',
                      sslmode='require',catalog={'basic':'price_basic','pro':'price_pro','business':'price_business'})
         import psycopg
         from psycopg import sql
@@ -160,5 +160,15 @@ class Focused(unittest.TestCase):
             svc=service(self.db,self.cfg)
             self.assertIsInstance(svc,ApplicationService)
             self.assertIs(svc.worker.factory,self.db)
+
+    def test_18_payment_wait_is_not_retry_exhaustion(self):
+        from initial_subscription_reconciliation import PaymentPending
+        self.sql("INSERT INTO initial_checkout_intents VALUES('fictional_wait',?,'cs_wait','waiting')",(ACCOUNT,))
+        self.worker.seed()
+        self.sql("UPDATE sandbox_billing_jobs SET attempts=9 WHERE job_key='fictional_wait'")
+        with patch.object(self.svc,'bind',side_effect=PaymentPending()):
+            self.assertEqual(self.worker.run_one(),'pending')
+        row=self.sql("SELECT attempts,state FROM sandbox_billing_jobs WHERE job_key='fictional_wait'")[0]
+        self.assertEqual((row['attempts'],row['state']),(0,'pending'))
 
 if __name__=='__main__':unittest.main(verbosity=2)

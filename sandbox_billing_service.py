@@ -14,7 +14,7 @@ import time
 from flask import Flask, jsonify, request
 from subscription_webhook_inbox import Inbox, register_test_intake
 from initial_subscription_application import ApplicationService
-from initial_subscription_reconciliation import ReviewRequired
+from initial_subscription_reconciliation import ReviewRequired, PaymentPending
 from safe_logging import install_safe_logging
 
 ACCOUNT = 'acct_1UfQQbBKglCn6T4r'
@@ -223,6 +223,7 @@ class Worker:
                                           (ACCOUNT,row['kind'],row['job_key'])).fetchone()
                     if current['state']!='pending' or current['next_at']>self.clock(): continue
                     attempts = current['attempts']+1
+                    wait_delay = None
                     if attempts > MAX_ATTEMPTS:
                         state = 'review'
                     else:
@@ -244,6 +245,9 @@ class Worker:
                                                        (ACCOUNT,row['job_key'])).fetchone()
                                 con.commit()
                                 state = terminal['status'] if terminal and terminal['status'] in ('done','review') else self.service.worker.process(ACCOUNT,row['job_key'])
+                        except PaymentPending:
+                            # A confirmed unpaid/action-required state is not an API failure.
+                            attempts, state, wait_delay = 0, 'pending', 300
                         except ReviewRequired:
                             state = 'review'
                         except Exception:
@@ -252,9 +256,9 @@ class Worker:
                             state = 'pending'
                         if state not in ('done','review'): state='pending'
                         if state=='pending' and attempts>=MAX_ATTEMPTS: state='review'
-                    con.execute('''UPDATE sandbox_billing_jobs SET state=?,next_at=?
+                    con.execute('''UPDATE sandbox_billing_jobs SET state=?,next_at=?,attempts=?
                         WHERE account_scope=? AND kind=? AND job_key=?''',
-                        (state,int(self.clock())+min(300,2**min(attempts,9)),ACCOUNT,row['kind'],row['job_key']))
+                        (state,int(self.clock())+(wait_delay if wait_delay is not None else min(300,2**min(attempts,9))),attempts,ACCOUNT,row['kind'],row['job_key']))
                     con.commit()
                     log.info('sandbox_billing_job_%s',state)
                     return state
