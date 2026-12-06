@@ -458,9 +458,11 @@ body.pressure-industry #toolAutoBtn{display:none!important}
 body.pressure-industry .measure-auto .roof-only{display:none!important}
 body.landscaping-industry #toolAutoBtn,body.landscaping-industry #garageControls,body.landscaping-industry #solarFallback,body.landscaping-industry .roof-only,body.landscaping-industry .auto-only{display:none!important}
 </style><link rel="stylesheet" href="/site/help-center.css"><link rel="stylesheet" href="/site/mobile-workspace.css?v=20261018"><script defer src="/site/help-center.js?v=20261016"></script><style>.aeri-edge-label-icon{background:transparent;border:0;pointer-events:none}.aeri-edge-label{display:inline-block;white-space:nowrap;background:#fff;color:#283653;border:1px solid #7357b8;border-radius:5px;padding:3px 6px;font-size:12px;font-weight:800;box-shadow:0 1px 4px #0003;transform:translateY(-3px)}</style></head>
+<script defer src="/static/account_balance_display.js"></script>
 <body>
 <div class="wrap"><div class="card">
  <div class="header"><div class="brand"><div class="brandLogoWrap"><a href="/site/" title="Back to AeriQuote website" aria-label="AeriQuote website"><img class="aeriquote-main-logo" src="/static/aeriquote-logo.png" alt="AeriQuote"></a><div id="industryBrandTag" class="industryBrandTag">ROOF MEASUREMENT &amp; ESTIMATE SOFTWARE</div></div></div><div class="header-actions" style="display:flex;gap:8px;align-items:center">{% if IS_HEAD_OFFICE %}<button type="button" class="secondary" onclick="window.location.href='/head-office/dealers'">ADMIN DASHBOARD</button>{% endif %}{% if IS_DEALER_OWNER %}<button type="button" class="secondary" onclick="window.location.href='/dealer-employees'">EMPLOYEES</button>{% endif %}<a href="{% if IS_DEALER_OWNER %}/site/pricing#extra-measurements{% else %}/site/pricing.html{% endif %}" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none;padding:11px 16px;border-radius:8px;font-weight:900;background:#f47b20;color:#fff;border:2px solid #e46d10;box-shadow:0 2px 6px #0002;white-space:nowrap">{% if IS_DEALER_OWNER %}PLANS / EXTRA MEASUREMENTS{% else %}VIEW PLANS / UPGRADE{% endif %}</a><button type="button" class="secondary" data-aq-help-topic="first-estimate">HELP / FIRST ESTIMATE</button><button type="button" class="secondary" onclick="openEstimateHistory()">PREVIOUS ESTIMATES</button><button type="button" class="ghost" onclick="window.location.href='/logout'">LOG OUT</button></div></div>
+ <section id="aqBalanceSummary" aria-labelledby="aqBalanceTitle" style="border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0"><h2 id="aqBalanceTitle" style="font-size:16px;margin:0 0 8px">Plan and remaining allowances</h2><div id="aqBalanceContent" role="status" aria-live="polite">Loading account balances…</div><button type="button" class="ghost" id="aqBalanceRefresh" style="margin-top:8px">Refresh balances</button></section>
  <div class="stepbar"><div id="progress1" class="stepchip current"><strong><span class="stepnum">1</span>Property</strong>Enter address & load</div><div id="progress2" class="stepchip"><strong><span class="stepnum">2</span>Measure</strong>Choose measurement tools</div><div id="progress3" class="stepchip"><strong><span class="stepnum">3</span>Price</strong>Set this job's price</div><div id="progress4" class="stepchip"><strong><span class="stepnum">4</span>Customer</strong>Add customer details</div><div id="progress5" class="stepchip"><strong><span class="stepnum">5</span>Estimate</strong>Create customer estimate</div></div>
  <div class="setup">
   <div class="stepcard"><h2>STEP 1 — Enter the property</h2><button type="button" class="aq-context-help" data-aq-help-topic="property">Help with this step</button><div class="grid2"><div><label for="propertyCountry">Property Country</label><select id="propertyCountry" onchange="propertyCountryChanged()"><option value="CA">Canada</option><option value="US">United States</option></select><label>Property Address</label><input id="streetAddress" placeholder="Start typing the address — U.S. or Canada" value=""><div id="addressAutoStatus" class="small" style="margin-top:5px;color:#176b43;font-weight:700">City, state/province and ZIP/postal code will fill automatically when Google finds the address.</div><div id="addressParts" style="display:grid;grid-template-columns:1.2fr .55fr .8fr;gap:7px;margin-top:7px"><input id="cityTown" placeholder="City" value=""><select id="propertyProvince" aria-label="Property province or state" onchange="propertyProvinceChanged()"><option value="">Choose province / territory</option></select><input id="postalCode" placeholder="ZIP / Postal Code — filled by Google" readonly></div><input id="address" type="hidden"><div id="googleMatch" class="small" style="margin-top:5px;color:#176b43;font-weight:700"></div><div id="propertyVerify" class="small" style="display:none;margin-top:7px;font-weight:700"></div>
@@ -2317,6 +2319,7 @@ const key="{{GOOGLE_MAPS_API_KEY}}",address=authoritativeAddress;if(("{{AERIAL_P
   const accepted=await fetch('/property/accept',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation_id:loadProperty.pending.id,token:d.token,address_pin_confirmed:d.provider==='mapbox',address_confirmed:!!d.requires_address_confirmation})});
   const acceptance=await accepted.json();
   if(!accepted.ok){if(accepted.status===410)loadProperty.pending=null;throw new Error(acceptance.error||'Property could not be accepted. Keep this page open and retry.');}
+  window.dispatchEvent(new Event('aq:allowance-changed'));
   loadProperty.pending=null;
  if((el('address')?.value||'')!==authoritativeAddress)['customerName','customerPhone','customerEmail','customerNotes'].forEach(id=>{if(el(id))el(id).value=''});
  resetReportForNewProperty();exactPinDisplay=false;if(el('address'))el('address').value=d.provider==='mapbox'?d.formatted_address:authoritativeAddress;syncPropertyProvince();
@@ -3002,6 +3005,7 @@ async function performEstimateHistorySave(){
   try{r=await fetch('/api/estimates',{method:'POST',headers,body:JSON.stringify(frozen),signal:controller.signal})}finally{clearTimeout(timeout)}
   if(!r.ok){let message='';try{message=(await r.json()).error||''}catch(e){}const error=new Error(message||'save failed');error.status=r.status;throw error}
   const result=await r.json();if(!result||Array.isArray(result)||typeof result.id!=='string'||!result.id.trim()||typeof result.version!=='string'||!result.version.trim())throw new Error('Save acknowledgement unavailable');saveEstimateHistory.baseVersion=result.version;
+  window.dispatchEvent(new Event('aq:allowance-changed'));
   lastHistorySaveKey=saveKey;saveEstimateHistory.pending=null;saveEstimateHistory.cleanWorkspace=workspaceStamp;if(typeof window!=='undefined'&&window.aqRecovery)window.aqRecovery.saved();return true;
  }catch(e){saveEstimateHistory.lastFailureStatus=e.status||0;console.warn('AQ:estimate-save-failed');status(e.status===401?'Your login expired. This estimate was not saved. Keep this page open and sign in in another tab, then retry.':e.status===409?e.message:e.status>=400&&e.status<500&&e.message!=='save failed'?'Estimate not saved. '+e.message+' Your measurements are still here.':'Save could not be confirmed. Your measurements are still here. Check your connection, then select CREATE CUSTOMER ESTIMATE to check and retry safely.','error');return false}
 }
@@ -4097,6 +4101,8 @@ def _account_profile(dealer_id):
             try: profile=json.loads(pr["profile_json"] or "{}")
             except Exception: profile={}
         out=dict(d);out["profile"]=profile;out["allowance"]=credit_settings(con,dealer_id);out["subscription_usage"]=None if out["allowance"]["complimentary"] else paid_usage(con,dealer_id)
+        from account_balance_display import summary
+        out["balance_summary"]=summary(con,dealer_id,out)
         return out
     finally:con.close()
 
@@ -4115,7 +4121,9 @@ def account_profile_api():
     if not dealer_id:return jsonify(error="Login required"),401
     if request.method=="GET":
         data=_account_profile(dealer_id)
-        return (jsonify(data) if data else (jsonify(error="Account not found"),404))
+        response=jsonify(data) if data else app.make_response((jsonify(error="Account not found"),404))
+        response.headers["Cache-Control"]="private, no-store"
+        return response
     if is_employee():return jsonify(error="Business owner permission required to change settings."),403
     d=request.get_json(silent=True) or {}
     if not isinstance(d,dict):return jsonify(error="Dealer profile must be an object."),400
