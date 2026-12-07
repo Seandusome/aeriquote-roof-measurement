@@ -171,6 +171,16 @@ class StripeInitialProvider:
             c=self.transport.request('post','/v1/checkout/sessions',params,idempotency_key=idempotency_key)
             return self._session(c,intent,p)
         except (KeyError,ValueError,TypeError,IndexError) as e:raise ReviewRequired('Checkout provider facts require review') from e
+    def retrieve_invoice_identity(self,invoice):
+        """Read-only index lookup; never sufficient evidence for a grant."""
+        try:
+            self._account();identifier=ref(invoice,'in_')
+            i=obj(self._get('/v1/invoices/'+identifier),'invoice',identifier)
+            require(i['currency']=='usd' and i['billing_reason']=='subscription_create' and i['status']=='paid','Initial paid invoice identity required')
+            return {'customer_id':ref(i['customer'],'cus_'),'account_scope':self.scope}
+        except (KeyError,ValueError,TypeError,IndexError) as e:
+            raise ReviewRequired('Invoice identity requires review') from e
+
     def retrieve_checkout(self,checkout):
         try:
             intent=self._intent(checkout);self._account();self._customer(intent['customer_id']);p=self._price(intent['plan_code'])

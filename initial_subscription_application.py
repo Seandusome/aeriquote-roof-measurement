@@ -149,14 +149,13 @@ class ApplicationService:
         require(c['object']=='checkout.session' and c['livemode'] is False and c['account_scope']==intent['account_scope'] and c['customer']==intent['customer_id'] and c['client_reference_id']==intent['intent_id'] and c['mode']=='subscription' and c['price']==intent['price_id'] and c['currency']=='usd' and c['amount_total']==intent['approved_total'],'Checkout binding mismatch')
     def bind(self,business):
         intent=self.ensure_checkout(business);c=self.provider.retrieve_checkout(intent['checkout_id']);self._check_checkout(intent,c)
-        if not c.get('subscription') or not c.get('invoice'):return 'pending'
+        if not c.get('subscription') or not c.get('invoice'):raise PaymentPending()
         # Verify every canonical object BEFORE persisting a payment binding.
         binding=dict(business_id=business,account_scope=self.scope,customer_id=intent['customer_id'],checkout_id=c['id'],subscription_id=c['subscription'],invoice_id=c['invoice'],price_id=intent['price_id'],plan_code=intent['plan_code'],approved_total=intent['approved_total'])
         receipt={'object_id':c['invoice'],'event_type':'invoice.paid'}
         facts=self.worker.provider.retrieve_initial_payment(binding,receipt)
         try:self.worker._validate(binding,receipt,facts)
         except Exception as e:
-            from initial_subscription_reconciliation import PaymentPending
             if not isinstance(e,PaymentPending):raise
         con=self.db()
         try:
@@ -169,6 +168,33 @@ class ApplicationService:
             con.commit()
         finally:con.close()
         return 'bound'
+    def pending_business_for_invoice(self,event):
+        """Find a server-owned intent from a retrieved invoice, not its snapshot.
+
+        Used only to schedule the existing bind/canonical-verification path.
+        No Checkout creation, binding or allowance change occurs here.
+        """
+        if not hasattr(self.provider,'retrieve_invoice_identity'):return None
+        con=self.db()
+        try:
+            r=con.execute('SELECT * FROM initial_subscription_inbox WHERE account_scope=? AND event_id=?',(self.scope,event)).fetchone()
+            if not r or r['event_type']!='invoice.paid':return None
+            invoice=r['object_id']
+        finally:con.close()
+        identity=self.provider.retrieve_invoice_identity(invoice)
+        require(identity['account_scope']==self.scope,'Invoice account mismatch')
+        con=self.db()
+        try:
+            rows=con.execute("SELECT * FROM initial_checkout_intents WHERE account_scope=? AND customer_id=? AND checkout_id IS NOT NULL AND status<>'review' LIMIT 2",(self.scope,identity['customer_id'])).fetchall()
+            if len(rows)>1:raise ReviewRequired('Ambiguous customer mapping')
+            if not rows:return None
+            intent=dict(rows[0])
+        finally:con.close()
+        checkout=self.provider.retrieve_checkout(intent['checkout_id']);self._check_checkout(intent,checkout)
+        if not checkout.get('invoice'):raise PaymentPending()
+        require(checkout['invoice']==invoice,'Paid receipt does not match the server Checkout')
+        return intent['business_id']
+
     def recover(self):
         con=self.db()
         try:rows=con.execute('''SELECT i.business_id FROM initial_checkout_intents i
@@ -187,13 +213,14 @@ class ApplicationService:
 def is_public_hook(app,path):return bool(app.extensions.get('initial_subscription_qa') and path==HOOK)
 
 
-def install(app,db,owner_context,provider,catalog,scope,secret,clock,*,allow_sandbox=False,customer_setup=None,checkout_handoff=False,register_hook=True):
+def install(app,db,owner_context,provider,catalog,scope,secret,clock,*,allow_sandbox=False,customer_setup=None,checkout_handoff=False,register_hook=True,expected_origin=None):
     if provider.fixture_only is not True:
         from stripe_initial_provider import StripeInitialProvider
         if not (allow_sandbox is True and isinstance(provider,StripeInitialProvider) and provider.transport.allow_network is True and provider.scope==scope):
             raise ValueError('Actual sandbox provider remains disabled')
     service=ApplicationService(db,provider,catalog,scope,clock)
     app.extensions['initial_subscription_qa']=service
+    if customer_setup is not None:app.extensions['initial_subscription_customer']=service
     if register_hook:
         register_test_intake(app,Inbox(db),scope=scope,signing_secret=secret,enabled=True,path=HOOK)
     def owner():
@@ -207,13 +234,16 @@ def install(app,db,owner_context,provider,catalog,scope,secret,clock,*,allow_san
         if not did:return reply({'error':'Owner access required'},403)
         token=session.setdefault('initial_subscription_csrf',secrets.token_urlsafe(32))
         current=service.intent(did)
-        return reply({'csrf':token,'intent':current['intent_id'] if current else None,'status':service.status(did)})
+        body={'csrf':token,'intent':current['intent_id'] if current else None,'status':service.status(did)}
+        if customer_setup is not None:
+            body.update(new_subscription_available=customer_setup.eligible(did),selected_plan=current['plan_code'] if current else None,sandbox_only=True)
+        return reply(body)
     @app.post(BASE)
     def subscription_initial_post():
         did=owner()
         if not did:return reply({'error':'Owner access required'},403)
         origin=request.headers.get('Origin','').rstrip('/')
-        if not session.get('initial_subscription_csrf') or origin!=request.host_url.rstrip('/') or not hmac.compare_digest(request.headers.get('X-CSRF-Token',''),session['initial_subscription_csrf']):
+        if not session.get('initial_subscription_csrf') or origin!=(expected_origin or request.host_url.rstrip('/')) or not hmac.compare_digest(request.headers.get('X-CSRF-Token',''),session['initial_subscription_csrf']):
             return reply({'error':'Reload this page before continuing'},403)
         payload=request.get_json(silent=True)
         if not isinstance(payload,dict) or set(payload)!={'plan'}:return reply({'error':'Only an approved plan may be submitted'},400)
@@ -240,6 +270,10 @@ def install(app,db,owner_context,provider,catalog,scope,secret,clock,*,allow_san
         if not did:return reply({'error':'Owner access required'},403)
         intent=service.intent(did)
         if not intent or request.args.get('intent')!=intent['intent_id']:return reply({'error':'Checkout not found'},404)
+        # Browser returns only to the real app; never binds or grants.
+        if checkout_handoff and request.accept_mimetypes.best!='application/json':
+            from flask import redirect
+            return redirect('/?subscription=return')
         # Read-only, regardless of success/session/invoice flags in the URL.
         return reply({'status':service.status(did),'message':'Only server verification can activate a plan.'})
 

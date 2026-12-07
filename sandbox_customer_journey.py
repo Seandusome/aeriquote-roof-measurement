@@ -15,6 +15,12 @@ class CustomerSetup:
         row=con.execute('SELECT plan_code FROM dealers WHERE id=?',(business,)).fetchone()
         if row['plan_code'] not in ('trial','free') or settings(con,business)['complimentary']:
             raise ReviewRequired('New subscriptions only')
+    def eligible(self,business):
+        con=self.db()
+        try:
+            row=con.execute('SELECT status,plan_code FROM dealers WHERE id=?',(business,)).fetchone()
+            return bool(row and row['status']=='active' and row['plan_code'] in ('trial','free') and not settings(con,business)['complimentary'])
+        finally:con.close()
     def ensure(self,business):
         con=self.db()
         try:

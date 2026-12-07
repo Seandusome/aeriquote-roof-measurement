@@ -4230,6 +4230,9 @@ def _serve_site_resource(filename):
             response=redirect(measuring_url(industry_for(filename,industry,request.query_string.decode('latin-1'))))
         else:
             with open(disk_path,encoding='utf-8') as handle:document=handle.read()
+            if app.extensions.get('initial_subscription_customer'):
+                from initial_subscription_ui import decorate_site
+                document=decorate_site(filename,document)
             response=Response(signed_in_links(document,filename,industry) if industry else document,
                               content_type='text/html; charset=utf-8')
         response.headers['Cache-Control']='private, no-store'
@@ -4710,7 +4713,7 @@ def consume_property_lookup(dealer_id, connection=None, operation_id=None):
         cfg=credit_settings(con,dealer_id)
         u=con.execute("SELECT property_lookups FROM dealer_usage WHERE dealer_id=?",(dealer_id,)).fetchone()
         used=int(u["property_lookups"] if u else 0);limit=int(d["lookup_limit"] or 0)
-        if is_head_office() or ((is_recovery_test_service() or not DATABASE_URL) and not cfg["complimentary"] and d["plan_code"] not in SUBSCRIPTION_LIMITS):
+        if is_head_office() or ((is_recovery_test_service() or (not DATABASE_URL and _MANAGED_CUSTOMER_DB is None)) and not cfg["complimentary"] and d["plan_code"] not in SUBSCRIPTION_LIMITS):
             return True,used,limit
         allowed,used,limit=consume_credit(con,dealer_id,"lookups",used,limit,operation_id=operation_id)
         if allowed:
@@ -5469,7 +5472,7 @@ def estimate_storage_status():
     finally:
         con.close()
     return jsonify(
-        persistent=bool(DATABASE_URL),
+        persistent=bool(DATABASE_URL or _MANAGED_CUSTOMER_DB is not None),
         estimate_count=estimate_count,
         revision_count=revision_count
     )
@@ -5537,7 +5540,7 @@ def draft_identity():
     if request.headers.get("X-AeriQuote-Principal") != user:
         raise drafts.DraftError("This tab's user context does not match the current login. Keep it open and sign in to its original user account in another tab before retrying.",409,code="draft_user_context")
     origin=request.headers.get("Origin","").lower()
-    if request.headers.get("Sec-Fetch-Site","")=="cross-site" or (origin and origin not in {"https://"+request.host.lower(),"http://"+request.host.lower()}):
+    if request.headers.get("Sec-Fetch-Site","")=="cross-site" or (origin and origin not in ({app.config["INITIAL_SUBSCRIPTION_ORIGIN"].lower()} if app.config.get("INITIAL_SUBSCRIPTION_ORIGIN") else {"https://"+request.host.lower(),"http://"+request.host.lower()})):
         raise drafts.DraftError("Recovery requests must come from this AeriQuote page.",403)
     return dealer,user
 

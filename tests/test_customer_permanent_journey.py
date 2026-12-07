@@ -114,7 +114,7 @@ class Journey(unittest.TestCase):
         con=db();self.assertIsNone(con.execute('SELECT * FROM initial_checkout_customers WHERE business_id=?',(did,)).fetchone());con.close()
         r=self.checkout(c);self.assertEqual(r.status_code,202,r.text);self.assertIn('checkout_url',r.json)
         intent=self.service.intent(did)
-        ret=c.get('/subscription/return?intent='+intent['intent_id']+'&success=1&paid=true');self.assertEqual(ret.json['status'],'waiting')
+        ret=c.get('/subscription/return?intent='+intent['intent_id']+'&success=1&paid=true',headers={'Accept':'application/json'});self.assertEqual(ret.json['status'],'waiting')
         self.assertEqual(c.get('/api/account/profile').json['plan_code'],'trial')
         invoice=self.provider.settle_fictionally(intent)
         self.assertEqual(self.signed(c,invoice).status_code,200)
@@ -143,14 +143,14 @@ class Journey(unittest.TestCase):
         c,did=self.signup();email=c.get('/api/account/profile').json['email']
         c.get('/logout');self.assertEqual(c.get('/api/account/profile').status_code,401)
         r=c.post('/dealer-login',data={'email':email,'password':'FICTIONAL-LOCAL-ONLY'})
-        self.assertEqual(r.status_code,302,r.text);self.assertEqual(r.headers['Location'],'/sandbox/customer')
+        self.assertEqual(r.status_code,302,r.text);self.assertEqual(r.headers['Location'],'/')
         self.assertEqual(c.get('/api/account/profile').json['id'],did)
     def test_private_pilot_gate_preserves_receiver_route(self):
         import base64
         c=Client(dispatch(customer.app,receiver(db,lambda:SECRET),pilot_token='fictional-local-access'),Response)
-        self.assertEqual(c.get('/sandbox/customer').status_code,401)
+        self.assertEqual(c.get('/dealer-login').status_code,401)
         header='Basic '+base64.b64encode(b'qa:fictional-local-access').decode()
-        self.assertEqual(c.get('/sandbox/customer',headers={'Authorization':header}).status_code,200)
+        self.assertEqual(c.get('/dealer-login',headers={'Authorization':header}).status_code,200)
         self.assertEqual(c.get('/healthz').status_code,200)
     def test_customer_retry_after_lost_ack(self):
         c,did=self.signup();before=self.provider.customer_posts;self.provider.lose=True

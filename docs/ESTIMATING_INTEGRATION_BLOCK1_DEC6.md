@@ -1,0 +1,3 @@
+# Estimating integration block 1
+
+Actual estimating app uses the permanent sandbox schema directly for business, subscription and allowances behind the private receiver gate. Commercial hosted database untouched. Five PostgreSQL 16/TLS tests passed with restricted web role, normal measurement/save, prior work/drafts/extras and isolation. Browser signin, existing plan page, mocked Checkout and active app allowance passed; trace/save browser verification in progress. Stripe/imagery mocked. Actual Stripe and hosted journey pending. No push/deployment/config/payment/resource changes. Auto-Deploy OFF; live payments disabled. Continue independent isolated QA after checkpoint.

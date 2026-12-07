@@ -245,9 +245,25 @@ class Worker:
                                                        (ACCOUNT,row['job_key'])).fetchone()
                                 con.commit()
                                 state = terminal['status'] if terminal and terminal['status'] in ('done','review') else self.service.worker.process(ACCOUNT,row['job_key'])
+                                # A paid receipt must not wait for the unrelated
+                                # five-minute unpaid-Checkout polling schedule.
+                                if state=='pending' and hasattr(self.service,'pending_business_for_invoice'):
+                                    business=self.service.pending_business_for_invoice(row['job_key'])
+                                    if business:
+                                        binding_lock=int.from_bytes(hashlib.sha256((ACCOUNT+'binding'+business).encode()).digest()[:8],'big',signed=True)
+                                        if not con.execute('SELECT pg_try_advisory_lock(?) AS ok',(binding_lock,)).fetchone()['ok']:
+                                            attempts,wait_delay=max(0,attempts-1),1
+                                        else:
+                                            try:
+                                                bound=self.service._run_provider(business,lambda:self.service.bind(business))
+                                                if bound=='bound':
+                                                    con.execute("UPDATE sandbox_billing_jobs SET state='done',next_at=0,attempts=attempts+1 WHERE account_scope=? AND kind='binding' AND job_key=? AND state='pending'",(ACCOUNT,business))
+                                                    state=self.service.worker.process(ACCOUNT,row['job_key'])
+                                            finally:
+                                                con.execute('SELECT pg_advisory_unlock(?)',(binding_lock,));con.commit()
                         except PaymentPending:
                             # A confirmed unpaid/action-required state is not an API failure.
-                            attempts, state, wait_delay = 0, 'pending', 300
+                            attempts, state, wait_delay = 0, 'pending', (5 if row['kind']=='event' else 300)
                         except ReviewRequired:
                             state = 'review'
                         except Exception:
