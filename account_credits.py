@@ -33,11 +33,14 @@ def paid_usage(con,did,now=None,initialize=False):
     if not dealer or dealer['plan_code'] not in SUBSCRIPTION_LIMITS:return None
     cfg=con.execute('SELECT * FROM account_billing_periods WHERE dealer_id=?',(did,)).fetchone()
     start,end=subscription_period(cfg['anchor_at'] if cfg else dealer['created_at'],now)
-    migration=con.execute("SELECT started_at FROM account_billing_migration WHERE id='monthly-v1'").fetchone()
-    anchor=str(cfg['anchor_at'] if cfg else dealer['created_at'])
-    anchor_dt=datetime.fromisoformat(anchor.replace('Z','+00:00'));anchor_dt=anchor_dt.replace(tzinfo=anchor_dt.tzinfo or timezone.utc)
-    migrated=datetime.fromisoformat(migration['started_at'])
-    seed_period=cfg['seed_period'] if cfg else subscription_period(anchor,max(anchor_dt,migrated))[0]
+    if cfg:
+        seed_period=cfg['seed_period']
+    else:
+        migration=con.execute("SELECT started_at FROM account_billing_migration WHERE id='monthly-v1'").fetchone()
+        anchor=str(dealer['created_at'])
+        anchor_dt=datetime.fromisoformat(anchor.replace('Z','+00:00'));anchor_dt=anchor_dt.replace(tzinfo=anchor_dt.tzinfo or timezone.utc)
+        migrated=datetime.fromisoformat(migration['started_at'])
+        seed_period=subscription_period(anchor,max(anchor_dt,migrated))[0]
     # Existing lifetime records are retained and conservatively seed the first period.
     # Later periods use independent counters. Owner lock serializes initialization.
     if initialize and not cfg:

@@ -278,6 +278,26 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.balances(c)['phase'],'active')
         EVIDENCE.append(dict(case='canonical_invoice_visibility_lag',retry_attempts=0,retry_delay_seconds=5,then_active=True))
 
+    def test_verified_paid_period_does_not_require_legacy_migration_marker(self):
+        c,did,_=self.signup('Missing legacy marker')
+        self.activate(c,did)
+        marker=self.sql("SELECT started_at FROM account_billing_migration WHERE id='monthly-v1'")[0]['started_at']
+        self.sql("DELETE FROM account_billing_migration WHERE id='monthly-v1'")
+        try:
+            before=self.balances(c)
+            self.assertEqual((before['measurements_remaining'],before['estimates_remaining']),(25,25))
+            response=self.property(c,'Fictional Canonical Period Roof','canonical-load-'+did)
+            payload=self.roof('Fictional Canonical Period Roof')
+            saved=self.save(c,payload,'canonical-save-'+did)
+            self.assertEqual(self.save(c,payload,'canonical-save-'+did)['id'],saved['id'])
+            c.post('/property/accept',json={'operation_id':'canonical-load-'+did,'token':response['token']})
+            after=self.balances(c)
+            self.assertEqual((after['measurements_remaining'],after['estimates_remaining']),(24,24))
+            self.assertEqual(c.get('/api/estimates/'+saved['id']).json['payload']['quote'],payload['quote'])
+            self.assertEqual(self.sql('SELECT count(*) AS n FROM initial_subscription_grants WHERE business_id=?',(did,))[0]['n'],1)
+            EVIDENCE.append(dict(case='verified_period_without_legacy_marker',scope='local mocked provider PG TLS',before=[25,25],after=[24,24],grant_count=1,retries_deduct_once=True))
+        finally:
+            self.sql("INSERT INTO account_billing_migration(id,started_at) VALUES('monthly-v1',?)",(marker,))
     def test_web_role_cannot_change_plans_or_apply_payment_grants(self):
         import psycopg
         con=self.web()
