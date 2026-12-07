@@ -42,7 +42,7 @@ def create_app():
     import stripe
     from stripe_initial_provider import StripeSdkTransport,StripeInitialProvider,StripeCreationGuard
     from initial_subscription_application import install
-    cfg=configuration();db=customer.estimate_db
+    cfg=configuration();db=customer._MANAGED_CUSTOMER_DB
     origin='https://aeriquote-sandbox-billing-receiver.onrender.com'
     transport=StripeSdkTransport(os.environ['AERIQUOTE_SANDBOX_CUSTOMER_API_KEY'],http_client=stripe.RequestsClient(timeout=10),allow_network=True,allow_writes=True,allow_customer_creation=True)
     def lookup(checkout):

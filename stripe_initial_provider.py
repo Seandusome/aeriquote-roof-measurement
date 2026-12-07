@@ -176,7 +176,9 @@ class StripeInitialProvider:
         try:
             self._account();identifier=ref(invoice,'in_')
             i=obj(self._get('/v1/invoices/'+identifier),'invoice',identifier)
-            require(i['currency']=='usd' and i['billing_reason']=='subscription_create' and i['status']=='paid','Initial paid invoice identity required')
+            require(i['currency']=='usd' and i['billing_reason']=='subscription_create','Initial invoice identity required')
+            if i['status'] in ('draft','open'):raise PaymentPending()
+            require(i['status']=='paid','Initial paid invoice identity required')
             return {'customer_id':ref(i['customer'],'cus_'),'account_scope':self.scope}
         except (KeyError,ValueError,TypeError,IndexError) as e:
             raise ReviewRequired('Invoice identity requires review') from e

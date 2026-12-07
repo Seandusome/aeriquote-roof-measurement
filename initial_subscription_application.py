@@ -192,7 +192,7 @@ class ApplicationService:
         finally:con.close()
         checkout=self.provider.retrieve_checkout(intent['checkout_id']);self._check_checkout(intent,checkout)
         if not checkout.get('invoice'):raise PaymentPending()
-        require(checkout['invoice']==invoice,'Paid receipt does not match the server Checkout')
+        if checkout['invoice']!=invoice:raise ReviewRequired('Paid receipt does not match the server Checkout')
         return intent['business_id']
 
     def recover(self):

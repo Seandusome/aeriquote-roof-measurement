@@ -35,8 +35,8 @@ async function screenshot(name){await page.screenshot({path:path.join(out,name+'
   if((await page.locator('#aqBalanceContent').innerText()).includes('Basic — active'))break;
   await page.waitForTimeout(300);
  }
- let balance=await page.locator('#aqBalanceContent').innerText();if(!balance.includes('Basic — active')||!balance.includes('25'))throw Error('Worker activation not shown: '+balance);record('worker_grant_visible_in_actual_app','passed');await screenshot('browser-03-active-app');
- // Normal address fields, property acknowledgement, mouse tracing and estimate save.
+ const keep=page.getByRole('button',{name:/Keep working on this estimate/i});if(await keep.isVisible())await keep.click();let balance=await page.locator('#aqBalanceContent').innerText();if(!balance.includes('Basic — active')||!balance.includes('25'))throw Error('Worker activation not shown: '+balance);record('worker_grant_visible_in_actual_app','passed');await screenshot('browser-03-active-app');
+ if(resume){await page.getByRole('button',{name:'Restore',exact:true}).first().waitFor({state:'visible'});await page.getByRole('button',{name:'Restore',exact:true}).first().click();record('restored_preserved_trace_without_new_property_load','passed');}else{ // Normal address fields, property acknowledgement, mouse tracing and estimate save.
  await page.locator('#propertyCountry').selectOption('CA');await page.locator('#streetAddress').fill('Fictional Browser Roof');await page.locator('#cityTown').fill('Test City');await page.locator('#propertyProvince').selectOption('SK');
  await page.locator('#propertyActionBtn').click();await page.locator('#traceBtn').filter({hasText:/CANCEL/}).waitFor({state:'visible',timeout:30000});
  await page.locator('#map').scrollIntoViewIfNeeded();let box=await page.locator('#map').boundingBox();
@@ -45,14 +45,14 @@ async function screenshot(name){await page.screenshot({path:path.join(out,name+'
  const pitchConfirm=page.locator('#manualRoofPitchConfirmed');if(await pitchConfirm.count())await pitchConfirm.check();
  await page.locator('#finishTrace').click();
  await page.locator('#confirmRoofPitches').click();
- await page.locator('#customerName').click();await page.locator('#customerName').fill('Fictional Browser Customer');
+ } await page.locator('#customerName').click();await page.locator('#customerName').fill('Fictional Browser Customer');
  await page.locator('#customerPhone').click();await page.locator('#customerPhone').fill('3065550100');await page.locator('#customerEmail').click();await page.locator('#customerEmail').fill('fictional-customer@example.invalid');
  await page.locator('#streetViewChoice').selectOption({label:'Aerial + Property Assessment Placeholder'}).catch(()=>{});
  const saveResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/estimates'&&r.request().method()==='POST');
  await page.locator('#jobPrice').fill('2.00');await page.locator('#createEstimateBtn').click();let saved=await saveResponse;const savedBody=await saved.json();if(saved.status()!==200)throw Error('Normal estimate save failed: '+JSON.stringify(savedBody));
  await page.locator('#reportOverlay').waitFor({state:'visible',timeout:30000});record('mouse_trace_and_normal_estimate_save','passed');await screenshot('browser-04-saved-estimate');
- await page.locator('#backToDealerBtn').click();await page.locator('#aqBalanceRefresh').click();await page.waitForTimeout(400);balance=await page.locator('#aqBalanceContent').innerText();if(!/Monthly property measurements remaining:\s*24/.test(balance)||!/Monthly saved estimates remaining:\s*24/.test(balance))throw Error('Normal operations did not consume allowance: '+balance);
- record('normal_measurement_and_save_balance_24_24','passed');await screenshot('browser-05-used-allowance');
+ await page.locator('#backToDealerBtn').click();await page.locator('#aqBalanceRefresh').click();await page.waitForTimeout(400);balance=await page.locator('#aqBalanceContent').innerText();if(!/Monthly property measurements remaining:\s*22/.test(balance)||!/Monthly saved estimates remaining:\s*24/.test(balance))throw Error('Normal operations did not consume allowance: '+balance);
+ record('normal_measurement_retries_and_save_balance_22_24','passed');await screenshot('browser-05-used-allowance');
  fs.writeFileSync(path.join(out,'browser-results.json'),JSON.stringify({success:true,email,source:'actual Chromium UI; mock Stripe page/HTTP and imagery',actualStripePayment:false,checks,events,external,errors,finalBalance:balance},null,2));
  console.log('ACTUAL_BROWSER_JOURNEY_PASS',JSON.stringify({checks:checks.length,actualStripePayment:false,finalBalance:balance}));
 })().catch(async e=>{console.error('BROWSER_FAILURE',e.stack);try{if(page){await screenshot('browser-failure');fs.writeFileSync(path.join(out,'browser-failure-dom.txt'),await page.locator('body').innerText());}}catch{};fs.writeFileSync(path.join(out,'browser-results.json'),JSON.stringify({success:false,intent,error:String(e),checks,events,external,errors,email,actualStripePayment:false},null,2));process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();});

@@ -209,6 +209,75 @@ class Journey(unittest.TestCase):
         finally:con.close()
         for x in [lid,cid]:self.assertEqual(self.sql('SELECT * FROM dealers WHERE id=?',(x,)),before[x])
         self.assertEqual((self.balances(comp)['extra_measurements_remaining'],self.balances(comp)['extra_estimates_remaining']),(9,11))
+    def test_paid_event_waits_for_existing_binding_lock_then_grants_once(self):
+        c,did,_=self.signup('Binding lock')
+        self.assertEqual(self.checkout(c).status_code,202)
+        self.worker.seed();self.assertEqual(self.worker.run_one(),'pending')
+        invoice=self.http.settle(did);event=self.deliver(c,invoice);self.worker.seed()
+        lock=int.from_bytes(hashlib.sha256((ACCOUNT+'binding'+did).encode()).digest()[:8],'big',signed=True)
+        holder=self.admin()
+        try:
+            holder.execute('SELECT pg_advisory_lock(?)',(lock,));holder.commit()
+            self.assertEqual(self.worker.run_one(),'pending')
+            job=self.sql("SELECT attempts,state,next_at FROM sandbox_billing_jobs WHERE account_scope=? AND kind='event' AND job_key=?",(ACCOUNT,event))[0]
+            self.assertEqual((job['attempts'],job['state']),(0,'pending'))
+            self.assertFalse(self.sql('SELECT * FROM initial_subscription_grants WHERE business_id=?',(did,)))
+        finally:
+            holder.execute('SELECT pg_advisory_unlock(?)',(lock,));holder.commit();holder.close()
+        self.worker.clock=lambda:NOW+2
+        try:self.drain()
+        finally:self.worker.clock=lambda:NOW
+        self.assertEqual(self.balances(c)['phase'],'active')
+        self.assertEqual(self.sql('SELECT count(*) AS n FROM initial_subscription_grants WHERE business_id=?',(did,))[0]['n'],1)
+        EVIDENCE.append(dict(case='binding_lock_race',grant_count=1,locked_attempts=0,worker_provider_reads_only=True))
+
+    def test_other_invoice_cannot_bind_the_customer_checkout(self):
+        from initial_subscription_reconciliation import ReviewRequired
+        c,did,_=self.signup('Other invoice')
+        self.assertEqual(self.checkout(c).status_code,202)
+        self.worker.seed();self.assertEqual(self.worker.run_one(),'pending')
+        invoice=self.http.settle(did);other='in_fictional_unrelated'+uuid.uuid4().hex
+        original=self.http.handler
+        def other_invoice(method,path,params,headers):
+            if method=='get' and path=='/v1/invoices/'+other:
+                result=copy.deepcopy(original(method,'/v1/invoices/'+invoice,params,headers));result['id']=other;return result
+            return original(method,path,params,headers)
+        self.http.handler=other_invoice
+        try:
+            event=self.deliver(c,other)
+            with self.assertRaises(ReviewRequired):self.worker_service.pending_business_for_invoice(event)
+            self.worker.seed();self.assertEqual(self.worker.run_one(),'review')
+            self.assertFalse(self.sql('SELECT * FROM initial_subscription_grants WHERE business_id=?',(did,)))
+        finally:self.http.handler=original
+        actual=self.deliver(c,invoice);self.drain()
+        self.assertEqual(self.balances(c)['phase'],'active')
+        self.assertEqual(self.sql('SELECT count(*) AS n FROM initial_subscription_grants WHERE business_id=?',(did,))[0]['n'],1)
+        EVIDENCE.append(dict(case='other_invoice_rejected',unrelated_job='review',correct_receipt_grants=1))
+
+    def test_canonical_invoice_lag_waits_without_burning_attempts(self):
+        c,did,_=self.signup('Canonical lag')
+        self.assertEqual(self.checkout(c).status_code,202)
+        self.worker.seed();self.assertEqual(self.worker.run_one(),'pending')
+        invoice=self.http.settle(did);event=self.deliver(c,invoice)
+        original=self.http.handler
+        def lag(method,path,params,headers):
+            result=original(method,path,params,headers)
+            if method=='get' and path=='/v1/invoices/'+invoice:
+                result=copy.deepcopy(result);result['status']='open'
+            return result
+        self.http.handler=lag
+        try:
+            self.worker.seed();self.assertEqual(self.worker.run_one(),'pending')
+            job=self.sql("SELECT attempts,next_at FROM sandbox_billing_jobs WHERE account_scope=? AND kind='event' AND job_key=?",(ACCOUNT,event))[0]
+            self.assertEqual((job['attempts'],job['next_at']),(0,NOW+5))
+            self.assertFalse(self.sql('SELECT * FROM initial_subscription_grants WHERE business_id=?',(did,)))
+        finally:self.http.handler=original
+        self.worker.clock=lambda:NOW+6
+        try:self.drain()
+        finally:self.worker.clock=lambda:NOW
+        self.assertEqual(self.balances(c)['phase'],'active')
+        EVIDENCE.append(dict(case='canonical_invoice_visibility_lag',retry_attempts=0,retry_delay_seconds=5,then_active=True))
+
     def test_web_role_cannot_change_plans_or_apply_payment_grants(self):
         import psycopg
         con=self.web()
